@@ -10,6 +10,15 @@ urlpatterns = [
     
     # Analysis page (also accessible via /analysis/)
     path('analysis/', views.index, name='analysis'),
+    
+    # Test page for notifications
+    path('test-notifications/', views.notification_test, name='notification_test'),
+    
+    # Health check page
+    path('health/', views.health_check, name='health_check'),
+    
+    # Simple test page
+    path('test/', views.simple_test, name='simple_test'),
 
     # API endpoints
     path('api/market-data/', api_views.market_data_api, name='market_data_api'),
@@ -21,6 +30,13 @@ urlpatterns = [
     path('api/manual-refresh/', api_views.manual_refresh_api, name='manual_refresh_api'),
     path('api/position-monitor-status/', api_views.position_monitor_status_api, name='position_monitor_status_api'),
     path('api/broker-accounts-status/', api_views.broker_accounts_status_api, name='broker_accounts_status_api'),
+    
+    # Broker Session Management APIs
+    path('api/broker-sessions/', api_views.broker_sessions_api, name='broker_sessions_api'),
+    path('api/broker-sessions-summary/', api_views.broker_sessions_summary_api, name='broker_sessions_summary_api'),
+    path('api/clear-broker-session/', api_views.clear_broker_session_api, name='clear_broker_session_api'),
+    path('api/clear-all-broker-sessions/', api_views.clear_all_broker_sessions_api, name='clear_all_broker_sessions_api'),
+    path('api/refresh-broker-session/', api_views.refresh_broker_session_api, name='refresh_broker_session_api'),
     
     # Basket Order APIs
     path('api/get-expiry-dates/', api_views.get_expiry_dates_api, name='get_expiry_dates_api'),

@@ -1,6 +1,24 @@
 # Python
 __pycache__/
 *.pyc
+*.pyo
+*.pyd
+.Python
+env
+pip-log.txt
+pip-delete-this-directory.txt
+.tox
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.log
+.git
+.mypy_cache
+.pytest_cache
+.hypothesis
 
 # Django
 db.sqlite3
@@ -8,6 +26,26 @@ db.sqlite3
 *.pot
 local_settings.py
 db.sqlite3-journal
+staticfiles/
+
+# Security & Environment
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# Sensitive API Keys and Tokens
+*token*
+*secret*
+*key*
+credentials.json
+config.ini
 
 # Generated charts and images
 static/payoff_*.png
@@ -15,8 +53,12 @@ static/summary_*.png
 static/pl_update_*.png
 
 # User data files (stored in home directory)
-active_trades.json
 app_settings.json
+active_trades.json
+expiry_cache.json
+health_check_report.json
+market_data_cache.json
+logs/
 
 # Debug and test files
 debug_*.py

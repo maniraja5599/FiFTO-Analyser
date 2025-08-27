@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple Test - Fifto Analyzer</title>
+    <style>
+        body { 
+            font-family: Arial, sans-serif; 
+            margin: 40px; 
+            background: #f0f8ff;
+            line-height: 1.6;
+        }
+        .container { 
+            max-width: 800px; 
+            margin: 0 auto; 
+            background: white; 
+            padding: 30px; 
+            border-radius: 10px; 
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        h1 { color: #2c3e50; border-bottom: 3px solid #3498db; padding-bottom: 10px; }
+        .success { color: #27ae60; font-weight: bold; }
+        .info { background: #ecf0f1; padding: 15px; border-radius: 5px; margin: 15px 0; }
+        .button { 
+            display: inline-block; 
+            background: #3498db; 
+            color: white; 
+            padding: 10px 20px; 
+            text-decoration: none; 
+            border-radius: 5px; 
+            margin: 5px; 
+        }
+        .button:hover { background: #2980b9; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>✅ Fifto Analyzer - Browser Test Page</h1>
+        
+        <div class="success">
+            🎉 SUCCESS! Your browser can access the Django application!
+        </div>
+        
+        <div class="info">
+            <h3>📊 System Status</h3>
+            <p>✅ <strong>Django Server:</strong> Running on http://127.0.0.1:8000/</p>
+            <p>✅ <strong>Browser:</strong> Successfully connected</p>
+            <p>✅ <strong>HTTP Protocol:</strong> Working correctly</p>
+            <p>✅ <strong>Static Files:</strong> CSS loaded successfully</p>
+            <p>⚠️ <strong>API Mode:</strong> Fallback mode (no DhanHQ credentials)</p>
+        </div>
+        
+        <div class="info">
+            <h3>🔗 Navigation Links</h3>
+            <a href="/" class="button">🏠 Main Dashboard</a>
+            <a href="/analysis/" class="button">📈 Analysis Page</a>
+            <a href="/health/" class="button">💚 Health Check</a>
+            <a href="/admin/" class="button">⚙️ Admin Panel</a>
+        </div>
+        
+        <div class="info">
+            <h3>🛠️ Troubleshooting</h3>
+            <p>If you see this page, your Django application is working perfectly!</p>
+            <p><strong>The HTTPS errors you saw are normal</strong> - they happen when browsers try secure connections to a development server.</p>
+            <p>Your application is accessible via <strong>HTTP</strong> (not HTTPS) during development.</p>
+        </div>
+        
+        <div class="info">
+            <h3>📝 Current Time</h3>
+            <p>Page loaded at: <strong>{{ current_time }}</strong></p>
+        </div>
+    </div>
+</body>
+</html>

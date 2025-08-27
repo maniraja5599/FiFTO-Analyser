@@ -1,0 +1,128 @@
+{% extends "analyzer/layout.html" %}
+
+{% block title %}Notification Test{% endblock %}
+
+{% block content %}
+<div class="container mt-4">
+    <div class="row">
+        <div class="col-md-8">
+            <h2>🔔 Unified Notification System Test</h2>
+            <p class="text-muted">Test the new compact, visible notification system</p>
+            
+            <div class="card">
+                <div class="card-body">
+                    <h5>Test Different Notification Types</h5>
+                    <div class="btn-group-vertical w-100 gap-2">
+                        <button class="btn btn-success" onclick="testSuccess()">✅ Success Notification</button>
+                        <button class="btn btn-danger" onclick="testError()">❌ Error Notification</button>
+                        <button class="btn btn-warning" onclick="testWarning()">⚠️ Warning Notification</button>
+                        <button class="btn btn-info" onclick="testInfo()">ℹ️ Info Notification</button>
+                        <button class="btn btn-primary" onclick="testTrade()">📊 Trade Notification</button>
+                        <button class="btn btn-secondary" onclick="testConfirm()">❓ Confirmation Dialog</button>
+                    </div>
+                    
+                    <hr>
+                    
+                    <h5>Test Real Use Cases</h5>
+                    <div class="btn-group-vertical w-100 gap-2">
+                        <button class="btn btn-outline-success" onclick="testTradeClose()">Close Trade (Profit)</button>
+                        <button class="btn btn-outline-danger" onclick="testTradeLoss()">Close Trade (Loss)</button>
+                        <button class="btn btn-outline-primary" onclick="testRefresh()">Data Refresh</button>
+                        <button class="btn btn-outline-warning" onclick="testBulkClose()">Bulk Close</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="col-md-4">
+            <div class="card">
+                <div class="card-body">
+                    <h6>🎨 Improvements Made</h6>
+                    <ul class="small">
+                        <li>✅ <strong>Smaller size</strong> - Compact notifications</li>
+                        <li>✅ <strong>Better visibility</strong> - Semi-transparent backgrounds with blur</li>
+                        <li>✅ <strong>Proper colors</strong> - Themed backgrounds for each type</li>
+                        <li>✅ <strong>Mobile optimized</strong> - Responsive design</li>
+                        <li>✅ <strong>Dark theme support</strong> - Auto-adapts to dark mode</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function testSuccess() {
+    window.unifiedNotifications.show('success', '✅ Success', 'Operation completed successfully!');
+}
+
+function testError() {
+    window.unifiedNotifications.show('error', '❌ Error', 'Something went wrong. Please try again.', {
+        actions: [
+            { text: 'Retry', style: 'primary', onclick: () => alert('Retry clicked!') }
+        ]
+    });
+}
+
+function testWarning() {
+    window.unifiedNotifications.show('warning', '⚠️ Warning', 'Please check your input before proceeding.');
+}
+
+function testInfo() {
+    window.unifiedNotifications.show('info', 'ℹ️ Information', 'Data has been updated in the background.');
+}
+
+function testTrade() {
+    window.unifiedNotifications.trade('closed', 'NIFTY_CE_19500', 1250.50, { broker: 'FlatTrade' });
+}
+
+async function testConfirm() {
+    const result = await window.unifiedNotifications.confirm(
+        '❓ Confirm Action',
+        'Are you sure you want to proceed with this action?'
+    );
+    
+    if (result) {
+        window.unifiedNotifications.show('success', '✅ Confirmed', 'Action was confirmed!');
+    } else {
+        window.unifiedNotifications.show('info', 'ℹ️ Cancelled', 'Action was cancelled.');
+    }
+}
+
+function testTradeClose() {
+    window.unifiedNotifications.trade('closed', 'NIFTY_PE_19400', 850.75, { broker: 'Dhan' });
+}
+
+function testTradeLoss() {
+    window.unifiedNotifications.trade('closed', 'BANKNIFTY_CE_45000', -425.25, { broker: 'Zerodha' });
+}
+
+function testRefresh() {
+    window.unifiedNotifications.show('info', '🔄 Refreshing', 'Updating trade data...', { duration: 2000 });
+    
+    setTimeout(() => {
+        window.unifiedNotifications.show('success', '✅ Refreshed', 'Updated 15 trades successfully!');
+    }, 2000);
+}
+
+async function testBulkClose() {
+    const confirmed = await window.unifiedNotifications.confirm(
+        '🎯 Bulk Close Confirmation',
+        'Selected Trades: 5\nProfit Trades: 3 💚\nLoss Trades: 2 ❤️\nCombined P&L: ₹1,250.50\n\n✅ Overall PROFIT',
+        {
+            confirmText: 'Close 5 Trades',
+            confirmStyle: 'success'
+        }
+    );
+    
+    if (confirmed) {
+        window.unifiedNotifications.show('info', '⏳ Processing', 'Closing 5 trades...', { duration: 3000 });
+        
+        setTimeout(() => {
+            window.unifiedNotifications.show('success', '✅ Bulk Close Complete', 'Successfully closed 5 trades with profit of ₹1,250.50');
+        }, 3000);
+    }
+}
+</script>
+
+{% endblock %}

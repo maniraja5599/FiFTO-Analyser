@@ -867,7 +867,7 @@
                 <div class="nav-item">
                     <a href="{% url 'broker_settings' %}" class="nav-link {% if request.path == '/broker_settings/' %}active{% endif %}">
                         <i class="bi bi-bank2" style="color: #059669;"></i>
-                        <span>Broker Settings</span>
+                        <span>Broker Management</span>
                     </a>
                 </div>
             </nav>
@@ -989,6 +989,60 @@
             
             // Cleanup code removed - no global market manager
         });
+    </script>
+    
+    <!-- 🎯 Unified Notification System - Replaces all popup/alert systems -->
+    <script src="{% static 'js/unified-notifications.js' %}"></script>
+    
+    <script>
+        // Initialize unified notifications on page load
+        document.addEventListener('DOMContentLoaded', function() {
+            // Show welcome status for authenticated users
+            {% if user.is_authenticated %}
+                window.unifiedNotifications.system('online', 'System is running smoothly');
+            {% endif %}
+            
+            // Convert Django messages to unified notifications
+            {% if messages %}
+                {% for message in messages %}
+                    const messageType = '{{ message.tags|default:"info" }}';
+                    const messageTitle = '{% if message.tags == "success" %}✅ Success{% elif message.tags == "error" %}❌ Error{% elif message.tags == "warning" %}⚠️ Warning{% else %}ℹ️ Information{% endif %}';
+                    const messageText = `{{ message|safe|escapejs }}`;
+                    
+                    // Show unified notification
+                    window.unifiedNotifications.show(
+                        messageType,
+                        messageTitle,
+                        messageText,
+                        { 
+                            duration: {% if message.tags == "error" %}8000{% else %}5000{% endif %},
+                            actions: {% if message.tags == "error" %}[
+                                { text: 'Support', style: 'secondary', onclick: () => window.open('mailto:support@fifto.com') }
+                            ]{% else %}[]{% endif %}
+                        }
+                    );
+                {% endfor %}
+            {% endif %}
+        });
+        
+        // Replace all existing notification calls
+        if (window.smartNotifications) {
+            // Backward compatibility wrapper
+            window.smartNotifications = {
+                show: (type, title, message, options = {}) => {
+                    return window.unifiedNotifications.show(type, title, message, {
+                        duration: options.delay || 5000,
+                        actions: options.actions || []
+                    });
+                },
+                showTradeSuccess: (tradeId, pnl, details) => {
+                    return window.unifiedNotifications.trade('closed', tradeId, pnl, details);
+                },
+                showSystemStatus: (status, message) => {
+                    return window.unifiedNotifications.system(status, message);
+                }
+            };
+        }
     </script>
 
 </body>

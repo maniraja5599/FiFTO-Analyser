@@ -70,7 +70,7 @@ class DhanHQIntegration:
         self.cache_duration = 30  # Cache data for 30 seconds to reduce API calls
         
         if not self.client_id or not self.access_token:
-            print("⚠️  DhanHQ credentials not found. Using fallback mode.")
+            logger.info("DhanHQ credentials not found. Using fallback mode.")
         else:
             print("✅ DhanHQ API v2 initialized successfully")
             print(f"🔑 Client ID: {self.client_id}")
@@ -95,7 +95,7 @@ class DhanHQIntegration:
         if cache_key in self.cache:
             cached_time, cached_data = self.cache[cache_key]
             if time.time() - cached_time < self.cache_duration:
-                print(f"📋 Using cached data for {cache_key}")
+                logger.debug(f"Using cached data for {cache_key}")
                 return cached_data
         return None
     
@@ -133,7 +133,7 @@ class DhanHQIntegration:
             # Apply rate limiting
             self._rate_limit()
             
-            print(f"🔄 Fetching DhanHQ LTP for {instrument}...")
+            logger.info(f"Fetching DhanHQ LTP for {instrument}...")
             
             # Prepare request according to DhanHQ API v2 documentation
             # Format: {"IDX_I": [13]} for indices
@@ -143,14 +143,14 @@ class DhanHQIntegration:
             
             url = f"{self.base_url}/marketfeed/ltp"
             
-            print(f"📊 Request URL: {url}")
-            print(f"📊 Request Body: {request_body}")
-            print(f"📊 Headers: {dict(self.headers)}")
+            logger.debug(f"Request URL: {url}")
+            logger.debug(f"Request Body: {request_body}")
+            logger.debug(f"Headers: {dict(self.headers)}")
             
             response = requests.post(url, headers=self.headers, json=request_body, timeout=10)
             
-            print(f"📊 Response Status: {response.status_code}")
-            print(f"📊 Response Content: {response.text}")
+            logger.debug(f"Response Status: {response.status_code}")
+            logger.debug(f"Response Content: {response.text}")
             
             if response.status_code == 200:
                 data = response.json()
@@ -163,25 +163,25 @@ class DhanHQIntegration:
                     if 'last_price' in security_data:
                         price = float(security_data['last_price'])
                         result = price
-                        print(f"✅ DhanHQ LTP for {instrument}: ₹{price:,.2f}")
+                        logger.info(f"DhanHQ LTP for {instrument}: ₹{price:,.2f}")
                         
                         # Cache the successful result
                         self._set_cached_data(cache_key, result)
                         return result
                         
-                print(f"⚠️  No valid price data from DhanHQ for {instrument}")
+                logger.warning(f"No valid price data from DhanHQ for {instrument}")
                 return self._get_fallback_price(instrument)
                 
             elif response.status_code == 429:
-                print(f"⚠️  Rate limit exceeded for {instrument} - will retry later")
+                logger.warning(f"Rate limit exceeded for {instrument} - will retry later")
                 return self._get_fallback_price(instrument)
                 
             else:
-                print(f"❌ DhanHQ API error {response.status_code} for {instrument}: {response.text}")
+                logger.error(f"DhanHQ API error {response.status_code} for {instrument}: {response.text}")
                 return self._get_fallback_price(instrument)
                 
         except Exception as e:
-            print(f"❌ DhanHQ price fetch error for {instrument}: {e}")
+            logger.error(f"DhanHQ price fetch error for {instrument}: {e}")
             return self._get_fallback_price(instrument)
     
     def get_ohlc_data(self, instrument):

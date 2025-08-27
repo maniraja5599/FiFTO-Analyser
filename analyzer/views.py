@@ -10,11 +10,15 @@ from django.conf import settings
 import json
 import pandas as pd
 import os
+import logging
 from datetime import datetime
 from collections import defaultdict
 from . import utils
 from .utils import load_settings, save_settings
 from .pnl_updater import pnl_updater, PnLUpdater
+
+# Get logger instance
+logger = logging.getLogger(__name__)
 
 def parse_start_time(start_time_str):
     """Parse start_time in either old (24-hour) or new (12-hour) format."""
@@ -27,6 +31,7 @@ def parse_start_time(start_time_str):
             return datetime.strptime(start_time_str, "%Y-%m-%d %H:%M")
         except ValueError:
             # If neither works, return current time as fallback
+            logger.warning(f"Failed to parse start_time: {start_time_str}, using current time")
             return datetime.now()
 
 def index(request):
@@ -573,58 +578,25 @@ def trades_list(request):
         elif action == 'close_trade':
             trade_id = request.POST.get('trade_id')
             
-            # Use last known P&L instead of fetching fresh data (optimization)
-            closed_count = 0
-            current_pnl = 0
-            trade_broker_accounts = []
+            try:
+                # Use enhanced close function
+                result = utils.close_selected_trade(trade_id)
+                
+                if result['success']:
+                    pnl = result['final_pnl']
+                    pnl_text = f"₹{pnl:.2f}" if pnl != 0 else "₹0.00"
+                    
+                    if result.get('live_trading_enabled'):
+                        messages.success(request, f"✅ Trade {trade_id} closed successfully! Final P&L: {pnl_text}. Check broker positions manually for live trades.")
+                    else:
+                        messages.success(request, f"✅ Trade {trade_id} closed successfully! Final P&L: {pnl_text}")
+                else:
+                    error_msg = result.get('error', 'Unknown error occurred')
+                    messages.error(request, f"❌ Failed to close trade {trade_id}: {error_msg}")
+                    
+            except Exception as e:
+                messages.error(request, f"❌ System error while closing trade {trade_id}: {str(e)}")
             
-            for trade in trades:
-                if trade['id'] == trade_id:
-                    # Get broker accounts associated with this trade
-                    trade_broker_accounts = trade.get('broker_accounts', [])
-                    
-                    # Use the last calculated P&L (from last manual refresh)
-                    current_pnl = trade.get('pnl', 0)
-                    if current_pnl == "Refresh Required":
-                        current_pnl = 0  # Default to 0 if no fresh data
-                    elif isinstance(current_pnl, str):
-                        try:
-                            current_pnl = float(current_pnl)
-                        except (ValueError, TypeError):
-                            current_pnl = 0
-                    
-                    # If this trade has broker accounts and live trading was enabled, attempt broker closing
-                    if trade_broker_accounts and trade.get('live_trading_enabled', False):
-                        try:
-                            from .broker_manager import broker_manager
-                            
-                            # Close positions for specific broker accounts associated with this trade
-                            close_result = broker_manager.close_trade_positions(trade, trade_broker_accounts)
-                            
-                            if close_result.get('success', False):
-                                # Add broker closing info to trade
-                                trade['broker_close_result'] = close_result
-                                trade['closed_via_broker'] = True
-                                messages.success(request, f'✅ Trade {trade_id} closed via live broker(s): {", ".join(trade_broker_accounts)}')
-                            else:
-                                messages.warning(request, f'⚠️ Partial broker close for {trade_id}. Manual verification recommended.')
-                                
-                        except Exception as e:
-                            messages.warning(request, f'⚠️ Could not close broker positions: {str(e)}. Trade marked as manually closed.')
-                    
-                    # Close the trade with last known P&L
-                    trade['status'] = 'Manually Closed'
-                    trade['final_pnl'] = current_pnl
-                    trade['closed_date'] = datetime.now().isoformat()
-                    closed_count += 1
-                    break
-                    
-            utils.save_trades(trades)
-            
-            # Send Telegram notification with broker info
-            broker_info = f" (Brokers: {', '.join(trade_broker_accounts)})" if trade_broker_accounts else ""
-            utils.send_telegram_message(f"📝 Manual Close: Trade {trade_id}{broker_info} closed with P&L ₹{current_pnl:.2f}")
-            messages.success(request, f'Trade {trade_id} closed with P&L ₹{current_pnl:.2f}.')
             return redirect('trades_list')
             
         elif action == 'delete_multiple':
@@ -864,12 +836,19 @@ def trades_list(request):
         except (ValueError, KeyError):
             trade['display_tag'] = trade.get('entry_tag', 'General Trades')
 
-        # Calculate current P&L - only if market data is available
+        # Calculate current P&L - use saved values if available, otherwise show placeholder
         chain_data = nifty_chain if trade['instrument'] == 'NIFTY' else banknifty_chain
         current_ce, current_pe = 0.0, 0.0
         
-        if chain_data is not None:
-            # Handle NSE data structure only
+        # Check if trade already has updated P&L data from API refresh
+        if trade.get('pnl') is not None and isinstance(trade.get('pnl'), (int, float)):
+            # Use the already calculated P&L from API refresh
+            total_pnl += trade['pnl']
+            # Ensure current_premium is also available
+            if not trade.get('current_premium'):
+                trade['current_premium'] = trade.get('current_premium', 0)
+        elif chain_data is not None:
+            # We have fresh market data, calculate actual P&L
             records = chain_data.get('records', {})
             if records and 'data' in records and isinstance(records['data'], list):
                 for item in records['data']:
@@ -878,38 +857,45 @@ def trades_list(request):
                             current_ce = item["CE"]["lastPrice"]
                         if item.get("strikePrice") == trade.get('pe_strike') and item.get("PE"):
                             current_pe = item["PE"]["lastPrice"]
-        
-        lot_size = utils.get_lot_size(trade['instrument'])
-        initial_premium = trade.get('initial_premium', 0)
-        current_premium = current_ce + current_pe
-        
-        if current_premium > 0 and chain_data is not None:
-            # We have fresh market data, calculate actual P&L
-            pnl = round((initial_premium - current_premium) * lot_size, 2)
-            trade['pnl'] = pnl
-            trade['current_premium'] = current_premium
-            total_pnl += pnl
             
-            # Check for target/stoploss and send alerts (only when we have fresh data)
-            target_amount = trade.get('target_amount', 0)
-            stoploss_amount = trade.get('stoploss_amount', 0)
+            lot_size = utils.get_lot_size(trade['instrument'])
+            initial_premium = trade.get('initial_premium', 0)
+            current_premium = current_ce + current_pe
             
-            if pnl >= target_amount and target_amount > 0:
-                trade['status'] = 'Target'
-                utils.save_trades(trades)
-                # Send Telegram alert
-                utils.send_telegram_message(f"🎯 TARGET HIT!\nTrade: {trade['id']}\nP&L: ₹{pnl:,.2f}")
-                messages.success(request, f"Target hit for {trade['id']}! P&L: ₹{pnl:,.2f}")
-            elif pnl <= -stoploss_amount and stoploss_amount > 0:
-                trade['status'] = 'Stoploss'
-                utils.save_trades(trades)
-                # Send Telegram alert
-                utils.send_telegram_message(f"🛑 STOPLOSS HIT!\nTrade: {trade['id']}\nP&L: ₹{pnl:,.2f}")
-                messages.error(request, f"Stoploss hit for {trade['id']}! P&L: ₹{pnl:,.2f}")
+            if current_premium > 0:
+                pnl = round((initial_premium - current_premium) * lot_size, 2)
+                trade['pnl'] = pnl
+                trade['current_premium'] = current_premium
+                total_pnl += pnl
+                
+                # Check for target/stoploss and send alerts (only when we have fresh data)
+                target_amount = trade.get('target_amount', 0)
+                stoploss_amount = trade.get('stoploss_amount', 0)
+                
+                if pnl >= target_amount and target_amount > 0:
+                    trade['status'] = 'Target'
+                    utils.save_trades(trades)
+                    # Send Telegram alert
+                    utils.send_telegram_message(f"🎯 TARGET HIT!\nTrade: {trade['id']}\nP&L: ₹{pnl:,.2f}")
+                    messages.success(request, f"Target hit for {trade['id']}! P&L: ₹{pnl:,.2f}")
+                elif pnl <= -stoploss_amount and stoploss_amount > 0:
+                    trade['status'] = 'Stoploss'
+                    utils.save_trades(trades)
+                    # Send Telegram alert
+                    utils.send_telegram_message(f"🛑 STOPLOSS HIT!\nTrade: {trade['id']}\nP&L: ₹{pnl:,.2f}")
+                    messages.error(request, f"Stoploss hit for {trade['id']}! P&L: ₹{pnl:,.2f}")
+            else:
+                # No valid current premium available
+                if not trade.get('pnl'):
+                    trade['pnl'] = "Refresh Required"
+                if not trade.get('current_premium'):
+                    trade['current_premium'] = "Refresh Required"
         else:
-            # No fresh market data available, show placeholder
-            trade['pnl'] = "Refresh Required"
-            trade['current_premium'] = "Refresh Required"
+            # No fresh market data available and no saved P&L, show placeholder
+            if not trade.get('pnl'):
+                trade['pnl'] = "Refresh Required"
+            if not trade.get('current_premium'):
+                trade['current_premium'] = "Refresh Required"
         
         # Group by automation_batch, day, or expiry
         if group_by == 'automation_batch':
@@ -1145,21 +1131,6 @@ def broker_settings_view(request):
         current_settings['broker_accounts'] = broker_accounts
         utils.save_settings(current_settings)
     
-    # Add default FlatTrade account if none exists
-    has_flattrade = any(account.get('broker') == 'FLATTRADE' for account in broker_accounts)
-    if not has_flattrade:
-        default_flattrade = {
-            'broker': 'FLATTRADE',
-            'client_id': 'FT033862',  # Single client ID
-            'account_name': 'FlatTrade Account',
-            'api_key': '',  # Leave empty for user to fill
-            'secret_key': '',  # Leave empty for user to fill
-            'enabled': True
-        }
-        broker_accounts.append(default_flattrade)
-        current_settings['broker_accounts'] = broker_accounts
-        utils.save_settings(current_settings)
-    
     # Available brokers with their required fields
     available_brokers = {
         'DHAN': {
@@ -1192,7 +1163,7 @@ def broker_settings_view(request):
         },
         'FLATTRADE': {
             'name': 'FlatTrade',
-            'fields': ['api_key', 'secret_key', 'client_id'],
+            'fields': ['api_key', 'secret_key', 'access_token', 'client_id'],
             'description': 'Zero brokerage trading platform',
             'logo': 'bi-graph-down',
             'color': '#27ae60'
@@ -1202,7 +1173,9 @@ def broker_settings_view(request):
     context = {
         'settings': current_settings,
         'broker_accounts': broker_accounts,
+        'broker_accounts_json': json.dumps(broker_accounts),
         'available_brokers': available_brokers,
+        'available_brokers_json': json.dumps(available_brokers),
         'live_trading_enabled': current_settings.get('enable_live_trading', False),
         'auto_place_orders': current_settings.get('auto_place_orders', False),
         'default_order_type': current_settings.get('default_order_type', 'MARKET'),
@@ -1346,7 +1319,8 @@ def flattrade_oauth(request):
     """Initiate FlatTrade OAuth authentication"""
     try:
         client_id = request.GET.get('client_id', request.GET.get('account_id', 'default'))
-        print(f"FlatTrade OAuth: Received client_id={client_id}")
+        api_key = request.GET.get('api_key', '')
+        print(f"FlatTrade OAuth: Received client_id={client_id}, api_key={api_key[:10] if api_key else 'None'}...")
         
         # Load settings to get API key
         settings = load_settings()
@@ -1358,6 +1332,21 @@ def flattrade_oauth(request):
             if acc.get('broker') == 'FLATTRADE' and acc.get('client_id') == client_id:
                 account = acc
                 break
+        
+        # If no account found but we have api_key parameter, create temporary account
+        if not account and api_key:
+            print(f"Creating temporary account for OAuth with client_id={client_id}")
+            account = {
+                'broker': 'FLATTRADE',
+                'client_id': client_id,
+                'api_key': api_key,
+                'account_name': 'OAuth Temp',
+                'secret_key': 'temp_key'  # Temporary, will be replaced with access token
+            }
+            # Add temporary account to settings
+            broker_accounts.append(account)
+            settings['broker_accounts'] = broker_accounts
+            save_settings(settings)
         
         if not account:
             print(f"Client {client_id} not found in broker_accounts")
@@ -1457,9 +1446,19 @@ def flattrade_callback(request):
         api_key = account.get('api_key', '')
         secret_key = account.get('secret_key', '')
         
-        if not all([api_key, secret_key]):
+        # For OAuth process, we need the permanent secret_key
+        # The access_token field will be updated after successful OAuth
+        if not api_key:
             return render(request, 'analyzer/oauth_error.html', {
-                'error': 'API credentials not properly configured. Please set API Key and Secret Key in broker settings.',
+                'error': 'API key not properly configured. Please set API Key in broker settings.',
+                'broker': 'FlatTrade'
+            })
+        
+        # For temporary OAuth accounts or accounts without secret_key, use temp value
+        if not secret_key or secret_key == 'temp_oauth':
+            # This should not happen in normal flow, but handle gracefully
+            return render(request, 'analyzer/oauth_error.html', {
+                'error': 'Secret Key not available for OAuth process. Please try the OAuth flow again.',
                 'broker': 'FlatTrade'
             })
         
@@ -1481,17 +1480,24 @@ def flattrade_callback(request):
             if expires_at:
                 account['token_expiry'] = expires_at.isoformat()
             
-            # Update the account in the list
-            broker_accounts[account_index] = account
-            settings['broker_accounts'] = broker_accounts
-            
-            # Save updated settings
-            save_settings(settings)
+            # Only save permanently if this is not a temporary OAuth account
+            if account.get('account_name') != 'OAuth Temp':
+                # Update the account in the list
+                broker_accounts[account_index] = account
+                settings['broker_accounts'] = broker_accounts
+                
+                # Save updated settings
+                save_settings(settings)
+            else:
+                # For temporary OAuth accounts, don't save to permanent settings
+                # The access token will be passed to the success page and stored in localStorage
+                print(f"Temporary OAuth account - not saving to permanent settings")
             
             return render(request, 'analyzer/oauth_success.html', {
                 'broker': 'FlatTrade',
                 'client_id': client_id,
-                'message': 'Authentication successful! Access token has been saved. You can now use FlatTrade for trading.'
+                'access_token': result.get('access_token'),
+                'message': 'Authentication successful! Access token has been retrieved. You can now use this token in your broker account settings.'
             })
         else:
             error_message = result.get('error', 'Token exchange failed')
@@ -2014,8 +2020,30 @@ def test_automation_view(request):
 
 
 def close_trade(request, trade_id):
-    utils.close_selected_trade(trade_id)
-    messages.success(request, f"Square-off alert for {trade_id} sent.")
+    """Enhanced trade closing endpoint with detailed feedback and activity logging."""
+    try:
+        result = utils.close_selected_trade(trade_id)
+        
+        if result['success']:
+            # Success message with detailed information
+            pnl = result['final_pnl']
+            pnl_text = f"₹{pnl:.2f}" if pnl != 0 else "₹0.00"
+            
+            if result.get('live_trading_enabled'):
+                success_msg = f"✅ Trade {trade_id} closed successfully! Final P&L: {pnl_text}. Check broker positions manually for live trades."
+            else:
+                success_msg = f"✅ Trade {trade_id} closed successfully! Final P&L: {pnl_text}"
+            
+            # Add success message
+            messages.success(request, success_msg)
+        else:
+            # Error message with specific details
+            error_msg = result.get('error', 'Unknown error occurred')
+            messages.error(request, f"❌ Failed to close trade {trade_id}: {error_msg}")
+            
+    except Exception as e:
+        messages.error(request, f"❌ System error while closing trade {trade_id}: {str(e)}")
+    
     return redirect(reverse('trades_list'))
 
 def send_charts(request):
@@ -2411,3 +2439,30 @@ def nse_test_view(request):
     }
     
     return render(request, 'analyzer/nse_test.html', context)
+
+
+def notification_test(request):
+    """Test page for the unified notification system."""
+    context = {
+        'page_title': 'Notification System Test',
+        'description': 'Test the unified notification system with various examples'
+    }
+    
+    return render(request, 'analyzer/notification_test.html', context)
+
+def health_check(request):
+    """Simple health check page to test if the UI is working."""
+    from datetime import datetime
+    context = {
+        'current_time': datetime.now().strftime("%Y-%m-%d %I:%M:%S %p"),
+    }
+    return render(request, 'analyzer/health_check.html', context)
+
+def simple_test(request):
+    """Ultra simple test page to verify browser connectivity."""
+    from datetime import datetime
+    context = {
+        'current_time': datetime.now().strftime("%Y-%m-%d %I:%M:%S %p"),
+    }
+    return render(request, 'analyzer/simple_test.html', context)
+

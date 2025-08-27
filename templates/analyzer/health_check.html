@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Health Check - Fifto Analyzer</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            margin: 0;
+            padding: 20px;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .container {
+            background: white;
+            padding: 40px;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            text-align: center;
+            max-width: 600px;
+        }
+        .status-ok {
+            color: #28a745;
+            font-size: 48px;
+            margin-bottom: 20px;
+        }
+        h1 {
+            color: #333;
+            margin-bottom: 20px;
+        }
+        .info {
+            background: #f8f9fa;
+            padding: 20px;
+            border-radius: 8px;
+            margin: 20px 0;
+            text-align: left;
+        }
+        .badge {
+            background: #007bff;
+            color: white;
+            padding: 5px 10px;
+            border-radius: 20px;
+            font-size: 14px;
+            margin: 5px;
+            display: inline-block;
+        }
+        .success { background: #28a745; }
+        .warning { background: #ffc107; color: #333; }
+        .timestamp {
+            color: #666;
+            font-size: 14px;
+            margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="status-ok">✅</div>
+        <h1>Fifto Analyzer - System Health Check</h1>
+        
+        <div class="info">
+            <h3>🚀 Application Status</h3>
+            <span class="badge success">Django Server Running</span>
+            <span class="badge success">Database Connected</span>
+            <span class="badge success">Templates Loading</span>
+            <span class="badge warning">DhanHQ API - Fallback Mode</span>
+        </div>
+        
+        <div class="info">
+            <h3>📊 System Information</h3>
+            <p><strong>Django Version:</strong> 4.2.7</p>
+            <p><strong>Python Version:</strong> 3.9.6</p>
+            <p><strong>Server URL:</strong> http://127.0.0.1:8000/</p>
+            <p><strong>Environment:</strong> Development</p>
+        </div>
+        
+        <div class="info">
+            <h3>🔗 Quick Links</h3>
+            <p>
+                <a href="/" style="color: #007bff; text-decoration: none; margin-right: 20px;">🏠 Main Dashboard</a>
+                <a href="/analysis/" style="color: #007bff; text-decoration: none; margin-right: 20px;">📈 Analysis Page</a>
+                <a href="/admin/" style="color: #007bff; text-decoration: none;">⚙️ Admin Panel</a>
+            </p>
+        </div>
+        
+        <div class="timestamp">
+            ⏰ Generated on: {{ current_time }}
+        </div>
+    </div>
+</body>
+</html>

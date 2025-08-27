@@ -25,21 +25,27 @@
                     <i class="bi bi-list-check"></i>
                     {{ trades|length }} Active Positions
                 </span>
-                <span class="stat-badge warning">
-                    <i class="bi bi-clock-history"></i>
-                    Live Monitoring
+                <span class="stat-badge warning" id="liveStatusBadge">
+                    <i class="bi bi-arrow-repeat"></i>
+                    <span id="liveStatusText">Auto: 1min</span>
                 </span>
             </div>
         </div>
         <div class="col-lg-4">
             <div class="page-actions">
+                <!-- Auto-Refresh Settings Button (Modal-based) -->
+                <button class="btn btn-info fw-bold me-2" type="button" data-bs-toggle="modal" data-bs-target="#autoRefreshModal" style="min-width: 140px; background: linear-gradient(135deg, #3b82f6, #2563eb); border: none; color: white; box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4);">
+                    <i class="bi bi-gear-fill me-1"></i>
+                    <span id="refreshStatusText" style="font-weight: 700; text-shadow: 0 1px 2px rgba(0,0,0,0.3);"><strong>🔄 AUTO: 1MIN</strong></span>
+                </button>
+                
                 <a href="{% url 'closed_trades' %}" class="btn btn-light-primary me-2">
                     <i class="bi bi-archive"></i>
                     View Closed Trades
                 </a>
                 <button class="btn btn-light-success" onclick="refreshTradeData()">
                     <i class="bi bi-arrow-clockwise"></i>
-                    Refresh Data
+                    <span id="refreshButtonText">Refresh Data</span>
                 </button>
             </div>
         </div>
@@ -284,11 +290,11 @@
                                 </td>
                                 <td>
                                     <div class="action-buttons d-flex gap-1">
-                                        <form method="POST" action="{% url 'trades_list' %}" class="d-inline">
+                                        <form method="POST" action="{% url 'trades_list' %}" class="d-inline" onsubmit="return handleTradeClose(event, '{{ trade.id }}', '{{ trade.reward_type }}', {{ trade.pnl|default:0 }}, {% if trade.live_trading_enabled %}true{% else %}false{% endif %})">
                                             {% csrf_token %}
                                             <input type="hidden" name="action" value="close_trade">
                                             <input type="hidden" name="trade_id" value="{{ trade.id }}">
-                                            <button type="submit" class="btn btn-outline-warning btn-sm" onclick="return confirm('Close this trade?')" title="Close Trade">
+                                            <button type="submit" class="btn btn-outline-warning btn-sm" title="Close Trade">
                                                 <i class="bi bi-x-circle"></i>
                                             </button>
                                         </form>
@@ -296,7 +302,7 @@
                                             {% csrf_token %}
                                             <input type="hidden" name="action" value="delete_trade">
                                             <input type="hidden" name="trade_id" value="{{ trade.id }}">
-                                            <button type="submit" class="btn btn-outline-danger btn-sm" onclick="return confirm('Delete this trade?')" title="Delete Trade">
+                                            <button type="submit" class="btn btn-outline-danger btn-sm" onclick="return window.unifiedNotifications.confirm('Delete Trade', 'Are you sure you want to delete this trade? This action cannot be undone.')" title="Delete Trade">
                                                 <i class="bi bi-trash"></i>
                                             </button>
                                         </form>
@@ -615,16 +621,59 @@ function updateBulkActionButtons(groupKey) {
     }
 }
 
-// Delete selected trades
+// Enhanced delete selected trades
 function deleteSelected(groupKey) {
     const checkedBoxes = document.querySelectorAll(`input[data-group="${groupKey}"].trade-checkbox:checked`);
     if (checkedBoxes.length === 0) {
-        alert('Please select trades to delete.');
+        showNotification('⚠️ Please select trades to delete.', 'warning');
         return;
     }
     
-    if (confirm(`Are you sure you want to delete ${checkedBoxes.length} selected trade(s)?`)) {
+    // Get trade details for intelligent confirmation
+    const tradeDetails = Array.from(checkedBoxes).map(cb => {
+        const row = cb.closest('tr');
+        const strategyCell = row.querySelector('td:nth-child(4)'); // Adjust based on table structure
+        const strategy = strategyCell ? strategyCell.textContent.trim() : 'Unknown';
+        const statusCell = row.querySelector('.status-badge');
+        const status = statusCell ? statusCell.textContent.trim() : 'Unknown';
+        
+        return {
+            id: cb.dataset.tradeId,
+            strategy: strategy,
+            status: status
+        };
+    });
+    
+    const runningTrades = tradeDetails.filter(t => t.status === 'Running').length;
+    const closedTrades = tradeDetails.filter(t => t.status !== 'Running').length;
+    
+    let confirmMessage = `🗑️ DELETE CONFIRMATION\n\n`;
+    confirmMessage += `Selected Trades: ${checkedBoxes.length}\n`;
+    if (runningTrades > 0) {
+        confirmMessage += `⚠️ Active Trades: ${runningTrades}\n`;
+    }
+    if (closedTrades > 0) {
+        confirmMessage += `📋 Closed Trades: ${closedTrades}\n`;
+    }
+    confirmMessage += `\nGroup: ${groupKey}\n\n`;
+    
+    if (runningTrades > 0) {
+        confirmMessage += `⚠️ WARNING: You are about to delete ${runningTrades} ACTIVE trades!\n`;
+        confirmMessage += `Consider closing them first to preserve P&L records.\n\n`;
+    }
+    
+    confirmMessage += `This action cannot be undone. Proceed with deletion?`;
+    
+    if (confirm(confirmMessage)) {
         const tradeIds = Array.from(checkedBoxes).map(cb => cb.dataset.tradeId);
+        
+        // Show progress notification
+        showNotification(
+            `<strong><i class="bi bi-trash"></i> Deleting Trades...</strong><br>
+            Removing ${checkedBoxes.length} trades from system<br>
+            <small class="text-muted">This action cannot be undone</small>`,
+            'warning'
+        );
         
         // Create form and submit
         const form = document.createElement('form');
@@ -679,6 +728,7 @@ setInterval(function() {
 }, 30000);
 
 // Refresh trade data function
+// 🎯 Enhanced refresh with unified notifications
 async function refreshTradeData() {
     const refreshBtn = document.querySelector('button[onclick="refreshTradeData()"]');
     const originalText = refreshBtn.innerHTML;
@@ -686,6 +736,12 @@ async function refreshTradeData() {
     // Show loading state
     refreshBtn.innerHTML = '<i class="bi bi-arrow-clockwise spin"></i> Refreshing...';
     refreshBtn.disabled = true;
+    
+    // Show processing notification
+    window.unifiedNotifications.show('info', '🔄 Refreshing Trade Data', 
+        'Fetching latest option prices and P&L calculations...', {
+        duration: 0
+    });
     
     try {
         console.log('🔄 Starting optimized trades data refresh...');
@@ -704,9 +760,19 @@ async function refreshTradeData() {
         if (result.success) {
             console.log('✅ Trades data refreshed successfully:', result.data);
             
-            // Show success feedback with detailed info
+            // Show success notification with details
             const { total_strikes_fetched, trades_updated, total_pnl } = result.data;
-            refreshBtn.innerHTML = `<i class="bi bi-check-circle text-success"></i> Updated ${trades_updated} trades!`;
+            
+            window.unifiedNotifications.show('success', '✅ Data Refresh Complete', 
+                `Updated ${trades_updated} trades with ${total_strikes_fetched} strikes.\nTotal P&L: ₹${total_pnl}`, {
+                duration: 4000,
+                actions: [
+                    { text: 'View Details', style: 'primary', onclick: () => location.reload() }
+                ]
+            });
+            
+            // Update button to show success
+            refreshBtn.innerHTML = '<i class="bi bi-check-circle text-success"></i> Updated!';
             
             // Reload the page to show updated data
             setTimeout(() => {
@@ -718,12 +784,21 @@ async function refreshTradeData() {
         }
         
     } catch (error) {
-        console.error('❌ Error refreshing trade data:', error);
-        refreshBtn.innerHTML = '<i class="bi bi-exclamation-triangle text-danger"></i> Error';
-        setTimeout(() => {
-            refreshBtn.innerHTML = originalText;
-            refreshBtn.disabled = false;
-        }, 3000);
+        console.error('❌ Refresh failed:', error);
+        
+        // Show error notification with recovery options
+        window.unifiedNotifications.show('error', '❌ Refresh Failed', 
+            `Unable to refresh trade data: ${error.message}`, {
+            duration: 0,
+            actions: [
+                { text: 'Retry', style: 'primary', onclick: () => refreshTradeData() },
+                { text: 'Manual Reload', style: 'secondary', onclick: () => location.reload() }
+            ]
+        });
+        
+        // Restore button
+        refreshBtn.innerHTML = '<i class="bi bi-exclamation-triangle text-warning"></i> Retry';
+        refreshBtn.disabled = false;
     }
 }
 
@@ -775,13 +850,13 @@ function saveTargetStoploss(tradeId) {
     
     if (!targetInput || !stoplossInput) {
         console.error('Input elements not found for trade:', tradeId);
-        alert('Error: Input elements not found');
+        window.unifiedNotifications.show('error', '❌ Input Error', 'Input elements not found');
         return;
     }
     
     if (!csrfToken) {
         console.error('CSRF token not found');
-        alert('Error: CSRF token not found');
+        window.unifiedNotifications.show('error', '❌ Security Error', 'CSRF token not found');
         return;
     }
     
@@ -789,12 +864,12 @@ function saveTargetStoploss(tradeId) {
     const stoplossAmount = stoplossInput.value;
     
     if (!targetAmount || !stoplossAmount) {
-        alert('Please enter both target and stoploss amounts');
+        window.unifiedNotifications.show('warning', '⚠️ Missing Values', 'Please enter both target and stoploss amounts');
         return;
     }
     
     if (parseFloat(targetAmount) <= 0 || parseFloat(stoplossAmount) <= 0) {
-        alert('Target and stoploss amounts must be greater than 0');
+        window.unifiedNotifications.show('warning', '⚠️ Invalid Values', 'Target and stoploss amounts must be greater than 0');
         return;
     }
     
@@ -836,12 +911,12 @@ function saveTargetStoploss(tradeId) {
             // Show success message
             showNotification('Target/Stoploss updated successfully!', 'success');
         } else {
-            alert('Error updating target/stoploss: ' + data.message);
+            window.unifiedNotifications.show('error', '❌ Update Failed', 'Error updating target/stoploss: ' + data.message);
         }
     })
     .catch(error => {
         console.error('Error:', error);
-        alert('Error updating target/stoploss. Please try again.');
+        window.unifiedNotifications.show('error', '❌ Update Failed', 'Error updating target/stoploss. Please try again.');
     })
     .finally(() => {
         // Restore button state
@@ -868,6 +943,167 @@ function showNotification(message, type = 'info') {
             notification.remove();
         }
     }, 3000);
+}
+
+// 🎯 Enhanced trade close confirmation with unified notification system
+async function handleTradeClose(event, tradeId, rewardType, currentPnl, isLiveTrading) {
+    event.preventDefault();
+    
+    // Store form reference for later submission
+    const form = event.target;
+    
+    // Determine P&L status and context
+    const isProfit = currentPnl > 0;
+    const isLoss = currentPnl < 0;
+    
+    let confirmTitle = '🎯 Confirm Trade Closure';
+    let confirmMessage = `Trade: ${rewardType}\nID: ${tradeId}\n`;
+    
+    if (isProfit) {
+        confirmMessage += `P&L: 💚 +₹${currentPnl.toFixed(2)} (PROFIT)\n\n✅ You're locking in a profit!`;
+    } else if (isLoss) {
+        confirmMessage += `P&L: ❤️ ₹${currentPnl.toFixed(2)} (LOSS)\n\n⚠️ You're realizing a loss. Consider if this is the right time to exit.`;
+    } else {
+        confirmMessage += `P&L: ⚪ ₹${currentPnl.toFixed(2)} (NEUTRAL)\n\nClosing at breakeven point.`;
+    }
+    
+    if (isLiveTrading) {
+        confirmMessage += `\n\n🚨 LIVE TRADING ENABLED\nThis will close the trade in the system AND attempt to close broker positions.\nPlease verify broker positions manually after closing.`;
+    }
+    
+    // Show unified confirmation dialog
+    const confirmed = await window.unifiedNotifications.confirm(
+        confirmTitle, 
+        confirmMessage,
+        {
+            confirmText: isProfit ? '💚 Lock Profit' : isLoss ? '❤️ Close Trade' : '⚪ Close Trade',
+            confirmStyle: isProfit ? 'success' : isLoss ? 'danger' : 'primary',
+            cancelText: 'Cancel'
+        }
+    );
+    
+    if (confirmed) {
+        // Show processing notification
+        window.unifiedNotifications.show('info', '⏳ Processing Trade Closure', 
+            `Closing ${rewardType} (${tradeId})...`, {
+            duration: 0  // Don't auto-hide until completion
+        });
+        
+        // Submit the form
+        form.submit();
+    }
+}
+
+// Enhanced notification for successful operations
+function showOperationSuccess(operation, details) {
+    let message = '';
+    let type = 'success';
+    
+    switch (operation) {
+        case 'trade_closed':
+            message = `
+                <strong><i class="bi bi-check-circle"></i> Trade Closed Successfully!</strong><br>
+                ${details.message}<br>
+                <small class="text-muted">Notification sent to Telegram</small>
+            `;
+            break;
+        case 'trade_deleted':
+            message = `
+                <strong><i class="bi bi-trash"></i> Trade Deleted!</strong><br>
+                Trade ${details.tradeId} has been removed from active trades.
+            `;
+            break;
+        default:
+            message = `<strong>Operation completed successfully!</strong>`;
+    }
+    
+    showNotification(message, type);
+}
+
+// Global error handler for operations
+function showOperationError(operation, error) {
+    let message = `
+        <strong><i class="bi bi-exclamation-triangle"></i> Operation Failed</strong><br>
+        ${error}<br>
+        <small class="text-muted">Please try again or contact support</small>
+    `;
+    showNotification(message, 'danger');
+}
+
+// 🎯 Enhanced bulk operations with unified notifications
+async function closeBulkTrades() {
+    const checkedBoxes = document.querySelectorAll('input[type="checkbox"][data-trade-id]:checked');
+    if (checkedBoxes.length === 0) {
+        window.unifiedNotifications.show('warning', '⚠️ No Selection', 'Please select trades to close.');
+        return;
+    }
+    
+    const tradeDetails = Array.from(checkedBoxes).map(cb => {
+        const row = cb.closest('tr');
+        const pnlCell = row.querySelector('.pnl-amount');
+        const pnl = pnlCell ? parseFloat(pnlCell.textContent.replace('₹', '').replace(',', '')) || 0 : 0;
+        const strategyCell = row.querySelector('td:nth-child(4)'); // Adjust based on table structure
+        const strategy = strategyCell ? strategyCell.textContent.trim() : 'Unknown';
+        
+        return {
+            id: cb.dataset.tradeId,
+            pnl: pnl,
+            strategy: strategy
+        };
+    });
+    
+    const totalPnl = tradeDetails.reduce((sum, trade) => sum + trade.pnl, 0);
+    const profitTrades = tradeDetails.filter(t => t.pnl > 0).length;
+    const lossTrades = tradeDetails.filter(t => t.pnl < 0).length;
+    
+    let confirmMessage = `Selected Trades: ${checkedBoxes.length}\n`;
+    confirmMessage += `Profit Trades: ${profitTrades} 💚\n`;
+    confirmMessage += `Loss Trades: ${lossTrades} ❤️\n`;
+    confirmMessage += `Combined P&L: ₹${totalPnl.toFixed(2)}\n\n`;
+    
+    if (totalPnl > 0) {
+        confirmMessage += `✅ Overall PROFIT: ₹${totalPnl.toFixed(2)}`;
+    } else if (totalPnl < 0) {
+        confirmMessage += `⚠️ Overall LOSS: ₹${Math.abs(totalPnl).toFixed(2)}`;
+    } else {
+        confirmMessage += `⚪ Neutral P&L`;
+    }
+    
+    // Show confirmation dialog
+    const confirmed = await window.unifiedNotifications.confirm(
+        '🎯 Bulk Close Confirmation',
+        confirmMessage,
+        {
+            confirmText: `Close ${checkedBoxes.length} Trade(s)`,
+            confirmStyle: totalPnl >= 0 ? 'success' : 'danger',
+            cancelText: 'Cancel'
+        }
+    );
+    
+    if (confirmed) {
+        const tradeIds = Array.from(checkedBoxes).map(cb => cb.dataset.tradeId);
+        
+        // Show processing notification
+        window.unifiedNotifications.show('info', '⏳ Processing Bulk Closure', 
+            `Closing ${checkedBoxes.length} trades...\nThis may take a moment.`, {
+            duration: 0
+        });
+        
+        // Create form and submit
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = window.location.href;
+        
+        const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
+        form.innerHTML = `
+            <input type="hidden" name="csrfmiddlewaretoken" value="${csrfToken}">
+            <input type="hidden" name="action" value="close_multiple">
+            <input type="hidden" name="trade_ids" value="${tradeIds.join(',')}">
+        `;
+        
+        document.body.appendChild(form);
+        form.submit();
+    }
 }
 
 // Remove old simulation-based update function
@@ -914,6 +1150,30 @@ style.textContent = `
         border-color: #f0f0f0;
     }
     
+    /* Auto-refresh status indicators */
+    .auto-refresh-active {
+        animation: pulse-green 2s infinite;
+    }
+    
+    .auto-refresh-fast {
+        animation: pulse-red 1.5s infinite;
+    }
+    
+    @keyframes pulse-green {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.7; box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.2); }
+    }
+    
+    @keyframes pulse-red {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.7; box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.2); }
+    }
+    
+    .countdown-text {
+        font-size: 0.75rem;
+        font-weight: 500;
+    }
+    
     .trades-table th {
         padding: 0.75rem 0.5rem;
         font-weight: 600;
@@ -930,9 +1190,383 @@ style.textContent = `
         line-height: 1.2;
         border-radius: 0.2rem;
     }
+    
+    /* Modal accessibility and styling improvements */
+    .modal.show {
+        display: block !important;
+    }
+    
+    .modal-backdrop.show {
+        opacity: 0.5;
+    }
+    
+    .auto-refresh-option {
+        transition: all 0.2s ease !important;
+        position: relative;
+    }
+    
+    .auto-refresh-option:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 4px 12px rgba(0,0,0,0.15) !important;
+    }
+    
+    .auto-refresh-option:focus {
+        outline: 2px solid #0d6efd;
+        outline-offset: 2px;
+        z-index: 1;
+    }
+    
+    /* Fix accessibility issues */
+    .modal[aria-hidden="true"] {
+        display: none !important;
+    }
+    
+    .modal[aria-hidden="false"] {
+        display: block !important;
+    }
+    
+    /* Ensure proper focus management */
+    .modal-content {
+        position: relative;
+        z-index: 1055;
+    }
 `;
 
 // No more duplicate scripts - all functions are now in the main script block above
 document.head.appendChild(style);
+
+// 🔄 LIVE P&L AUTO-REFRESH SYSTEM
+class LivePnLTracker {
+    constructor() {
+        this.refreshInterval = null;
+        this.currentIntervalSeconds = 60; // Default 1 minute
+        this.isRefreshing = false;
+        this.nextRefreshTime = null;
+        this.countdownInterval = null;
+        
+        // Initialize on page load
+        this.init();
+    }
+    
+    init() {
+        // Set default interval
+        this.setRefreshInterval(this.currentIntervalSeconds);
+        
+        // Update UI
+        this.updateUI();
+        
+        // Load saved preference
+        const savedInterval = localStorage.getItem('fifto_auto_refresh_interval');
+        if (savedInterval !== null) {
+            this.setRefreshInterval(parseInt(savedInterval));
+        }
+        
+        console.log('🔄 Live P&L Tracker initialized with', this.currentIntervalSeconds, 'second intervals');
+    }
+    
+    setRefreshInterval(seconds) {
+        // Clear existing intervals
+        if (this.refreshInterval) {
+            clearInterval(this.refreshInterval);
+            this.refreshInterval = null;
+        }
+        
+        if (this.countdownInterval) {
+            clearInterval(this.countdownInterval);
+            this.countdownInterval = null;
+        }
+        
+        this.currentIntervalSeconds = seconds;
+        
+        // Save preference
+        localStorage.setItem('fifto_auto_refresh_interval', seconds.toString());
+        
+        if (seconds > 0) {
+            // Set up auto refresh
+            this.refreshInterval = setInterval(() => {
+                this.performAutoRefresh();
+            }, seconds * 1000);
+            
+            // Start countdown
+            this.startCountdown();
+            
+            window.unifiedNotifications.show('info', '🔄 Auto-Refresh Enabled', 
+                `Live P&L tracking will update every ${this.formatInterval(seconds)}.`, {
+                duration: 3000
+            });
+        } else {
+            window.unifiedNotifications.show('info', '⏸️ Auto-Refresh Disabled', 
+                'Manual refresh only. Click refresh button to update data.', {
+                duration: 3000
+            });
+        }
+        
+        this.updateUI();
+    }
+    
+    async performAutoRefresh() {
+        if (this.isRefreshing) return;
+        
+        this.isRefreshing = true;
+        
+        try {
+            console.log('🔄 Performing auto-refresh of trade data...');
+            
+            // Show subtle notification
+            window.unifiedNotifications.show('info', '🔄 Auto-Refreshing', 
+                'Updating live P&L data...', {
+                duration: 2000
+            });
+            
+            // Call the existing refresh function
+            await refreshTradeData();
+            
+        } catch (error) {
+            console.error('❌ Auto-refresh failed:', error);
+            window.unifiedNotifications.show('warning', '⚠️ Auto-Refresh Failed', 
+                'Manual refresh may be needed. Error: ' + error.message, {
+                duration: 5000
+            });
+        } finally {
+            this.isRefreshing = false;
+            this.startCountdown();
+        }
+    }
+    
+    startCountdown() {
+        if (this.currentIntervalSeconds === 0) return;
+        
+        this.nextRefreshTime = new Date(Date.now() + (this.currentIntervalSeconds * 1000));
+        
+        this.countdownInterval = setInterval(() => {
+            const now = new Date();
+            const timeLeft = Math.max(0, Math.floor((this.nextRefreshTime - now) / 1000));
+            
+            if (timeLeft === 0) {
+                clearInterval(this.countdownInterval);
+                return;
+            }
+            
+            this.updateCountdown(timeLeft);
+        }, 1000);
+    }
+    
+    updateCountdown(secondsLeft) {
+        const refreshBtn = document.getElementById('refreshButtonText');
+        const liveStatusText = document.getElementById('liveStatusText');
+        
+        if (refreshBtn && !this.isRefreshing) {
+            if (secondsLeft > 0) {
+                refreshBtn.innerHTML = `<span class="countdown-text">Next: ${secondsLeft}s</span>`;
+            } else {
+                refreshBtn.textContent = 'Refresh Data';
+            }
+        }
+        
+        // Also update the main status badge during countdown
+        if (liveStatusText && !this.isRefreshing && this.currentIntervalSeconds > 0) {
+            if (secondsLeft > 0 && secondsLeft <= 10) {
+                liveStatusText.innerHTML = `Auto: ${this.formatInterval(this.currentIntervalSeconds)} <small>(${secondsLeft}s)</small>`;
+            } else if (secondsLeft === 0) {
+                liveStatusText.textContent = `Auto: ${this.formatInterval(this.currentIntervalSeconds)}`;
+            }
+        }
+    }
+    
+    updateUI() {
+        // Update modal button text
+        const statusText = document.getElementById('refreshStatusText');
+        if (statusText) {
+            if (this.currentIntervalSeconds === 0) {
+                statusText.innerHTML = '<strong>⏸️ AUTO: OFF</strong>';
+            } else {
+                statusText.innerHTML = `<strong>🔄 AUTO: ${this.formatInterval(this.currentIntervalSeconds).toUpperCase()}</strong>`;
+            }
+        }
+        
+        // Update page header status badge
+        const liveStatusText = document.getElementById('liveStatusText');
+        const liveStatusBadge = document.getElementById('liveStatusBadge');
+        
+        if (liveStatusText && liveStatusBadge) {
+            if (this.currentIntervalSeconds === 0) {
+                liveStatusText.textContent = 'Manual Only';
+                liveStatusBadge.className = 'stat-badge secondary';
+                liveStatusBadge.querySelector('i').className = 'bi bi-pause-circle';
+            } else {
+                liveStatusText.textContent = `Auto: ${this.formatInterval(this.currentIntervalSeconds)}`;
+                liveStatusBadge.className = 'stat-badge success';
+                liveStatusBadge.querySelector('i').className = 'bi bi-arrow-repeat';
+            }
+        }
+    }
+    
+    formatInterval(seconds) {
+        if (seconds === 30) return '30sec';
+        if (seconds === 60) return '1min';
+        if (seconds === 300) return '5min';
+        return `${seconds}s`;
+    }
+    
+    // Manual refresh triggered
+    onManualRefresh() {
+        // Reset countdown when manual refresh is triggered
+        if (this.currentIntervalSeconds > 0) {
+            this.startCountdown();
+        }
+    }
+}
+
+// Initialize the live P&L tracker
+window.livePnLTracker = new LivePnLTracker();
+
+// Global function for modal-based auto-refresh settings
+function setAutoRefresh(seconds) {
+    window.livePnLTracker.setRefreshInterval(seconds);
+}
+
+// Enhanced function that sets auto-refresh and properly closes modal
+function setAutoRefreshAndClose(seconds) {
+    // Set the auto-refresh interval
+    window.livePnLTracker.setRefreshInterval(seconds);
+    
+    // Properly close the modal to avoid accessibility issues
+    const modal = document.getElementById('autoRefreshModal');
+    if (modal) {
+        const bsModal = bootstrap.Modal.getInstance(modal);
+        if (bsModal) {
+            bsModal.hide();
+        } else {
+            // Fallback: create new modal instance and hide
+            const newModal = new bootstrap.Modal(modal);
+            newModal.hide();
+        }
+    }
+}
+
+// Add proper modal event listeners for accessibility
+document.addEventListener('DOMContentLoaded', function() {
+    const autoRefreshModal = document.getElementById('autoRefreshModal');
+    if (autoRefreshModal) {
+        // Handle modal show events
+        autoRefreshModal.addEventListener('show.bs.modal', function() {
+            console.log('🔄 Auto-refresh modal opening...');
+        });
+        
+        // Handle modal hide events - ensure proper cleanup
+        autoRefreshModal.addEventListener('hide.bs.modal', function() {
+            console.log('🔄 Auto-refresh modal closing...');
+            // Remove any lingering focus issues
+            const focusedElement = document.activeElement;
+            if (focusedElement && autoRefreshModal.contains(focusedElement)) {
+                focusedElement.blur();
+            }
+        });
+        
+        // Handle modal hidden events - final cleanup
+        autoRefreshModal.addEventListener('hidden.bs.modal', function() {
+            console.log('🔄 Auto-refresh modal closed');
+            // Return focus to trigger button if it exists
+            const triggerButton = document.querySelector('[data-bs-target="#autoRefreshModal"]');
+            if (triggerButton) {
+                triggerButton.focus();
+            }
+        });
+    }
+});
+
+// Enhance the existing refresh function to integrate with auto-refresh
+const originalRefreshTradeData = window.refreshTradeData;
+window.refreshTradeData = async function() {
+    // Notify the tracker that manual refresh was triggered
+    if (window.livePnLTracker) {
+        window.livePnLTracker.onManualRefresh();
+    }
+    
+    // Call the original function
+    return await originalRefreshTradeData();
+};
 </script>
+
+<!-- Auto-Refresh Settings Modal -->
+<div class="modal fade" id="autoRefreshModal" tabindex="-1" aria-labelledby="autoRefreshModalLabel" aria-hidden="true" data-bs-backdrop="true" data-bs-keyboard="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content" style="border-radius: 15px; border: none; box-shadow: 0 10px 40px rgba(0,0,0,0.2);">
+            <div class="modal-header" style="background: linear-gradient(135deg, #3b82f6, #2563eb); color: white; border-radius: 15px 15px 0 0;">
+                <h5 class="modal-title fw-bold" id="autoRefreshModalLabel">
+                    <i class="bi bi-arrow-repeat me-2"></i>Live P&L Auto-Refresh Settings
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="row g-3">
+                    <div class="col-12">
+                        <p class="text-muted mb-3">
+                            <i class="bi bi-info-circle me-2"></i>
+                            Configure how often your trade data refreshes automatically. This helps you monitor live P&L without manual intervention.
+                        </p>
+                    </div>
+                    
+                    <!-- Auto-Refresh Options -->
+                    <div class="col-12">
+                        <h6 class="fw-semibold mb-3 text-primary">
+                            <i class="bi bi-speedometer2 me-2"></i>Refresh Intervals
+                        </h6>
+                        
+                        <div class="d-grid gap-2">
+                            <button type="button" class="btn btn-outline-danger btn-lg auto-refresh-option" onclick="setAutoRefreshAndClose(30)" style="border-radius: 10px;">
+                                <div class="d-flex align-items-center">
+                                    <i class="bi bi-lightning-charge fs-4 me-3"></i>
+                                    <div class="text-start">
+                                        <div class="fw-bold">30 Seconds (Fast)</div>
+                                        <small class="text-muted">Real-time tracking for active trading</small>
+                                    </div>
+                                </div>
+                            </button>
+                            
+                            <button type="button" class="btn btn-primary btn-lg auto-refresh-option" onclick="setAutoRefreshAndClose(60)" style="border-radius: 10px;">
+                                <div class="d-flex align-items-center">
+                                    <i class="bi bi-clock fs-4 me-3"></i>
+                                    <div class="text-start">
+                                        <div class="fw-bold">1 Minute (Recommended)</div>
+                                        <small class="opacity-75">Balanced monitoring and performance</small>
+                                    </div>
+                                </div>
+                            </button>
+                            
+                            <button type="button" class="btn btn-outline-warning btn-lg auto-refresh-option" onclick="setAutoRefreshAndClose(300)" style="border-radius: 10px;">
+                                <div class="d-flex align-items-center">
+                                    <i class="bi bi-hourglass-split fs-4 me-3"></i>
+                                    <div class="text-start">
+                                        <div class="fw-bold">5 Minutes (Slow)</div>
+                                        <small class="text-muted">Conservative monitoring</small>
+                                    </div>
+                                </div>
+                            </button>
+                            
+                            <hr class="my-3">
+                            
+                            <button type="button" class="btn btn-outline-secondary btn-lg auto-refresh-option" onclick="setAutoRefreshAndClose(0)" style="border-radius: 10px;">
+                                <div class="d-flex align-items-center">
+                                    <i class="bi bi-pause-circle fs-4 me-3"></i>
+                                    <div class="text-start">
+                                        <div class="fw-bold">Manual Only (Off)</div>
+                                        <small class="text-muted">No automatic refresh - manual control only</small>
+                                    </div>
+                                </div>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer" style="border: none; background: #f8f9fa; border-radius: 0 0 15px 15px;">
+                <small class="text-muted w-100 text-center">
+                    <i class="bi bi-shield-check me-1"></i>
+                    Your preference will be saved automatically
+                </small>
+            </div>
+        </div>
+    </div>
+</div>
+
 {% endblock %}

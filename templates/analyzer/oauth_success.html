@@ -91,5 +91,22 @@
             You can now close this window and return to the application.
         </div>
     </div>
+    
+    <script>
+        // Store token in localStorage for standalone OAuth
+        {% if client_id and access_token %}
+        try {
+            localStorage.setItem('flattrade_token_{{ client_id }}', '{{ access_token }}');
+            console.log('Token stored for client {{ client_id }}');
+        } catch (e) {
+            console.error('Failed to store token:', e);
+        }
+        {% endif %}
+        
+        // Auto-close after 3 seconds
+        setTimeout(() => {
+            window.close();
+        }, 3000);
+    </script>
 </body>
 </html>

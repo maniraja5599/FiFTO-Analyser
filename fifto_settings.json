@@ -14,13 +14,13 @@
     "broker_accounts": [
         {
             "broker": "FLATTRADE",
-            "client_id": "FT003862",
+            "client_id": "FZ09382",
             "account_name": "FlatTrade Account",
             "enabled": true,
-            "api_key": "130f996a94c444359fac442b48deb6e9",
-            "secret_key": "2025.c2818f24dab04e37b756327af571b2b90b3fc75e59621221",
-            "access_token": "8a3721f64257b66bb98089f7f7857625e530e74ae03582fcc5b1ad745760ce7d",
-            "token_expiry": "2025-08-18T11:00:43.325019"
+            "api_key": "",
+            "secret_key": "",
+            "access_token": "",
+            "token_expiry": ""
         }
     ],
     "enable_live_trading": true,
@@ -53,7 +53,7 @@
             "last_result": "Success: Charts generated",
             "enable_live_trading": true,
             "auto_place_orders": true,
-            "selected_broker_accounts": ["FT003862"]
+            "selected_broker_accounts": ["FZ09382"]
         }
     ],
     "automation_activities": [

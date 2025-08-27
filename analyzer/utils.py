@@ -1881,6 +1881,77 @@ def add_to_analysis(analysis_data):
             "hedge_cost": hedge_cost
         })
         
+        # 🔄 FETCH CURRENT PREMIUMS FOR NEWLY ADDED MANUAL TRADES
+        print(f"📡 Fetching current premiums for newly added trade {trade_id}...")
+        try:
+            # Get current option chain data for this trade's strikes
+            required_strikes = []
+            if entry.get('CE Strike', 0):
+                required_strikes.append(float(entry['CE Strike']))
+            if entry.get('PE Strike', 0):
+                required_strikes.append(float(entry['PE Strike']))
+            
+            if required_strikes:
+                print(f"🎯 Fetching strikes: {required_strikes} for {analysis_data['instrument']}")
+                chain_data = get_option_chain_data_for_trades(analysis_data['instrument'], required_strikes)
+                
+                if chain_data:
+                    print(f"✅ Got option chain data, updating current premiums...")
+                    current_ce, current_pe = 0.0, 0.0
+                    
+                    # Extract current premiums from option chain
+                    option_data_source = None
+                    if 'data' in chain_data and 'oc' in chain_data['data']:
+                        option_data_source = chain_data['data']['oc']
+                    elif 'records' in chain_data and 'data' in chain_data['records']:
+                        option_data_source = {}
+                        for item in chain_data['records']['data']:
+                            strike = item.get('strikePrice')
+                            if strike:
+                                option_data_source[str(strike)] = {
+                                    'ce': item.get('CE', item.get('call', {})),
+                                    'pe': item.get('PE', item.get('put', {}))
+                                }
+                    
+                    if option_data_source:
+                        ce_strike_str = str(int(entry['CE Strike'])) if entry.get('CE Strike') else None
+                        pe_strike_str = str(int(entry['PE Strike'])) if entry.get('PE Strike') else None
+                        
+                        # Get CE premium
+                        if ce_strike_str and ce_strike_str in option_data_source:
+                            ce_data = option_data_source[ce_strike_str].get('ce', {})
+                            current_ce = float(ce_data.get('lastPrice', ce_data.get('ltp', 0)) or 0)
+                            print(f"📈 CE {ce_strike_str}: current premium ₹{current_ce}")
+                        
+                        # Get PE premium
+                        if pe_strike_str and pe_strike_str in option_data_source:
+                            pe_data = option_data_source[pe_strike_str].get('pe', {})
+                            current_pe = float(pe_data.get('lastPrice', pe_data.get('ltp', 0)) or 0)
+                            print(f"📉 PE {pe_strike_str}: current premium ₹{current_pe}")
+                        
+                        # Calculate combined current premium and P&L
+                        current_combined = current_ce + current_pe
+                        initial_premium = float(entry.get('Combined Premium', 0))
+                        pnl = initial_premium - current_combined
+                        
+                        # Update trade with current data
+                        new_trade["current_premium"] = current_combined
+                        new_trade["pnl"] = pnl
+                        
+                        print(f"💰 Initial: ₹{initial_premium}, Current: ₹{current_combined}, P&L: ₹{pnl}")
+                    else:
+                        print(f"⚠️ No option data found in chain response")
+                else:
+                    print(f"❌ Failed to get option chain data")
+            else:
+                print(f"⚠️ No strikes to fetch for current premiums")
+                
+        except Exception as e:
+            print(f"❌ Error fetching current premiums: {str(e)}")
+            # Don't fail the trade creation, just log the error
+            new_trade["current_premium"] = new_trade.get("initial_premium", 0)
+            new_trade["pnl"] = 0.0
+        
         print(f"✅ Adding trade: {new_trade}")
         trades.append(new_trade)
         new_trades_added += 1
@@ -1973,6 +2044,41 @@ def auto_add_to_portfolio(analysis_data, auto_tag="Auto Generated", selected_ris
         # Only add if this specific trade doesn't already exist
         if trade_id not in existing_trade_ids:
             debug_log(f"➕ Adding new trade: {trade_id}")
+            
+            # Extract hedge information (same logic as manual add_to_analysis)
+            ce_hedge_strike = entry.get('CE Hedge Strike', 0)
+            ce_hedge_price = entry.get('CE Hedge Premium', 0)
+            pe_hedge_strike = entry.get('PE Hedge Strike', 0)
+            pe_hedge_price = entry.get('PE Hedge Premium', 0)
+            hedge_cost = entry.get('Hedge Cost', 0)
+            
+            # Format 2: Combined columns (CE Hedge, PE Hedge with format "strike@₹price")
+            if not ce_hedge_strike and 'CE Hedge' in entry:
+                ce_hedge_data = entry.get('CE Hedge', '')
+                if ce_hedge_data and ce_hedge_data != 'N/A' and '@' in str(ce_hedge_data):
+                    try:
+                        # Parse format like "25000@₹12.5"
+                        parts = str(ce_hedge_data).split('@')
+                        ce_hedge_strike = float(parts[0])
+                        ce_hedge_price = float(parts[1].replace('₹', ''))
+                        debug_log(f"🛡️ Parsed CE hedge: strike={ce_hedge_strike}, price={ce_hedge_price}")
+                    except (ValueError, IndexError):
+                        debug_log(f"⚠️ Failed to parse CE hedge data: {ce_hedge_data}")
+                        pass
+                        
+            if not pe_hedge_strike and 'PE Hedge' in entry:
+                pe_hedge_data = entry.get('PE Hedge', '')
+                if pe_hedge_data and pe_hedge_data != 'N/A' and '@' in str(pe_hedge_data):
+                    try:
+                        # Parse format like "24650@₹20.5"
+                        parts = str(pe_hedge_data).split('@')
+                        pe_hedge_strike = float(parts[0])
+                        pe_hedge_price = float(parts[1].replace('₹', ''))
+                        debug_log(f"🛡️ Parsed PE hedge: strike={pe_hedge_strike}, price={pe_hedge_price}")
+                    except (ValueError, IndexError):
+                        debug_log(f"⚠️ Failed to parse PE hedge data: {pe_hedge_data}")
+                        pass
+            
             new_trade = {
                 "id": trade_id,
                 "start_time": start_time,
@@ -1986,10 +2092,89 @@ def auto_add_to_portfolio(analysis_data, auto_tag="Auto Generated", selected_ris
                 "initial_premium": entry['Combined Premium'],
                 "target_amount": entry['Target'],
                 "stoploss_amount": entry['Stoploss'],
+                # Add hedge fields to automated trades
+                "ce_hedge_strike": ce_hedge_strike,
+                "ce_hedge_price": ce_hedge_price,
+                "pe_hedge_strike": pe_hedge_strike,
+                "pe_hedge_price": pe_hedge_price,
+                "hedge_cost": hedge_cost,
                 "auto_added": True,  # Flag to identify auto-added trades
                 "broker_accounts": broker_accounts or [],  # Store broker accounts used for this trade
                 "live_trading_enabled": bool(broker_accounts)  # Flag to show if live trading was used
             }
+            
+            debug_log(f"🛡️ Trade hedge info: CE={ce_hedge_strike}@₹{ce_hedge_price}, PE={pe_hedge_strike}@₹{pe_hedge_price}")
+            
+            # 🔄 FETCH CURRENT PREMIUMS IMMEDIATELY FOR NEW TRADES
+            debug_log(f"📡 Fetching current premiums for newly added trade...")
+            try:
+                # Get current option chain data for this trade's strikes
+                required_strikes = []
+                if entry['CE Strike']:
+                    required_strikes.append(float(entry['CE Strike']))
+                if entry['PE Strike']:
+                    required_strikes.append(float(entry['PE Strike']))
+                
+                if required_strikes:
+                    debug_log(f"🎯 Fetching strikes: {required_strikes} for {analysis_data['instrument']}")
+                    chain_data = get_option_chain_data_for_trades(analysis_data['instrument'], required_strikes)
+                    
+                    if chain_data:
+                        debug_log(f"✅ Got option chain data, updating current premiums...")
+                        current_ce, current_pe = 0.0, 0.0
+                        
+                        # Extract current premiums from option chain
+                        option_data_source = None
+                        if 'data' in chain_data and 'oc' in chain_data['data']:
+                            option_data_source = chain_data['data']['oc']
+                        elif 'records' in chain_data and 'data' in chain_data['records']:
+                            option_data_source = {}
+                            for item in chain_data['records']['data']:
+                                strike = item.get('strikePrice')
+                                if strike:
+                                    option_data_source[str(strike)] = {
+                                        'ce': item.get('CE', item.get('call', {})),
+                                        'pe': item.get('PE', item.get('put', {}))
+                                    }
+                        
+                        if option_data_source:
+                            ce_strike_str = str(int(entry['CE Strike'])) if entry['CE Strike'] else None
+                            pe_strike_str = str(int(entry['PE Strike'])) if entry['PE Strike'] else None
+                            
+                            # Get CE premium
+                            if ce_strike_str and ce_strike_str in option_data_source:
+                                ce_data = option_data_source[ce_strike_str].get('ce', {})
+                                current_ce = float(ce_data.get('lastPrice', ce_data.get('ltp', 0)) or 0)
+                                debug_log(f"📈 CE {ce_strike_str}: current premium ₹{current_ce}")
+                            
+                            # Get PE premium
+                            if pe_strike_str and pe_strike_str in option_data_source:
+                                pe_data = option_data_source[pe_strike_str].get('pe', {})
+                                current_pe = float(pe_data.get('lastPrice', pe_data.get('ltp', 0)) or 0)
+                                debug_log(f"📉 PE {pe_strike_str}: current premium ₹{current_pe}")
+                            
+                            # Calculate combined current premium and P&L
+                            current_combined = current_ce + current_pe
+                            initial_premium = float(entry['Combined Premium'])
+                            pnl = initial_premium - current_combined
+                            
+                            # Update trade with current data
+                            new_trade["current_premium"] = current_combined
+                            new_trade["pnl"] = pnl
+                            
+                            debug_log(f"💰 Initial: ₹{initial_premium}, Current: ₹{current_combined}, P&L: ₹{pnl}")
+                        else:
+                            debug_log(f"⚠️ No option data found in chain response")
+                    else:
+                        debug_log(f"❌ Failed to get option chain data")
+                else:
+                    debug_log(f"⚠️ No strikes to fetch for current premiums")
+                    
+            except Exception as e:
+                debug_log(f"❌ Error fetching current premiums: {str(e)}")
+                # Don't fail the trade creation, just log the error
+                new_trade["current_premium"] = new_trade["initial_premium"]
+                new_trade["pnl"] = 0.0
             trades.append(new_trade)
             new_trades_added += 1
             debug_log(f"✅ Trade added successfully")
@@ -2056,25 +2241,151 @@ def generate_and_auto_add_analysis(instrument_name, calculation_type, selected_e
     return analysis_data, status_message
 
 def close_selected_trade(trade_id_to_close):
-    all_trades = load_trades()
-    trade_to_close = next((t for t in all_trades if t['id'] == trade_id_to_close), None)
-    if not trade_to_close: 
-        return
+    """
+    Enhanced trade closing function with better error handling and detailed feedback.
+    Returns detailed result information for UI feedback.
+    """
+    # Create a debug log file for trade closing operations
+    debug_file = r"C:\Users\manir\Desktop\debug_log.txt"
     
-    # Calculate current P&L before closing
-    current_pnl = trade_to_close.get('pnl', 0)
+    def debug_log(message):
+        timestamp = datetime.now().strftime("%Y-%m-%d %I:%M:%S %p")
+        with open(debug_file, "a", encoding='utf-8') as f:
+            f.write(f"[{timestamp}] CLOSE_TRADE: {message}\n")
+        print(f"CLOSE_TRADE: {message}")
     
-    # Mark trade as manually closed with P&L and timestamp
-    trade_to_close['status'] = 'Manually Closed'
-    trade_to_close['final_pnl'] = current_pnl
-    trade_to_close['closed_date'] = datetime.now().isoformat()
+    debug_log(f"=== close_selected_trade() called for trade_id: {trade_id_to_close} ===")
     
-    # Send notification with P&L information
-    message = f"🔔 *Manual Square-Off Alert* 🔔\n\nTrade ID: `{trade_to_close['id']}`\nFinal P&L: ₹{current_pnl:.2f}\nStatus: Manually Closed"
-    send_telegram_message(message)
-    
-    # Save updated trades (don't remove, just update status)
-    save_trades(all_trades)
+    try:
+        # Load all trades
+        all_trades = load_trades()
+        debug_log(f"📋 Loaded {len(all_trades)} total trades")
+        
+        # Find the trade to close
+        trade_to_close = next((t for t in all_trades if t['id'] == trade_id_to_close), None)
+        if not trade_to_close:
+            debug_log(f"❌ Trade {trade_id_to_close} not found in active trades")
+            return {
+                'success': False,
+                'error': f'Trade {trade_id_to_close} not found',
+                'trade_id': trade_id_to_close
+            }
+        
+        debug_log(f"🔍 Found trade: {trade_to_close.get('reward_type', 'Unknown')} - Current status: {trade_to_close.get('status', 'Unknown')}")
+        
+        # Check if trade is already closed
+        if trade_to_close.get('status') != 'Running':
+            debug_log(f"⚠️ Trade {trade_id_to_close} is already {trade_to_close.get('status')}")
+            return {
+                'success': False,
+                'error': f'Trade is already {trade_to_close.get("status")}',
+                'trade_id': trade_id_to_close,
+                'current_status': trade_to_close.get('status')
+            }
+        
+        # Calculate current P&L before closing
+        current_pnl = trade_to_close.get('pnl', 0)
+        if isinstance(current_pnl, str):
+            try:
+                current_pnl = float(current_pnl) if current_pnl != "Refresh Required" else 0
+            except (ValueError, TypeError):
+                current_pnl = 0
+                
+        debug_log(f"💰 Current P&L: ₹{current_pnl:.2f}")
+        
+        # Store original trade data for notification
+        original_trade = trade_to_close.copy()
+        
+        # Mark trade as manually closed with enhanced metadata
+        trade_to_close['status'] = 'Manually Closed'
+        trade_to_close['final_pnl'] = current_pnl
+        trade_to_close['closed_date'] = datetime.now().isoformat()
+        trade_to_close['closed_timestamp'] = datetime.now().strftime("%Y-%m-%d %I:%M:%S %p")
+        trade_to_close['manual_close'] = True
+        
+        # Get broker information for notification
+        broker_accounts = trade_to_close.get('broker_accounts', [])
+        live_trading_enabled = trade_to_close.get('live_trading_enabled', False)
+        
+        debug_log(f"✅ Trade marked as closed - Final P&L: ₹{current_pnl:.2f}")
+        
+        # Save updated trades
+        save_trades(all_trades)
+        debug_log(f"💾 Trades saved successfully")
+        
+        # Verify the save by loading again
+        verification_trades = load_trades()
+        verification_trade = next((t for t in verification_trades if t['id'] == trade_id_to_close), None)
+        if verification_trade and verification_trade.get('status') == 'Manually Closed':
+            debug_log(f"✅ Trade closure verified successfully")
+        else:
+            debug_log(f"❌ Trade closure verification failed")
+            return {
+                'success': False,
+                'error': 'Trade closure verification failed',
+                'trade_id': trade_id_to_close
+            }
+        
+        # Create intelligent notification message based on trade context
+        broker_info = ""
+        if broker_accounts:
+            broker_info = f"\n🏦 Brokers: {', '.join(broker_accounts)}"
+        
+        live_info = ""
+        if live_trading_enabled:
+            live_info = "\n🔴 Live Trading: Enabled (Check broker positions manually)"
+        
+        # Determine P&L status for emoji
+        if current_pnl > 0:
+            pnl_emoji = "💚"
+            pnl_status = "PROFIT"
+        elif current_pnl < 0:
+            pnl_emoji = "❤️"
+            pnl_status = "LOSS"
+        else:
+            pnl_emoji = "⚪"
+            pnl_status = "NEUTRAL"
+        
+        # Send enhanced notification with context
+        message = f"""🔔 *Manual Square-Off Alert* 🔔
+
+Trade ID: `{trade_to_close['id']}`
+Strategy: {trade_to_close.get('reward_type', 'Unknown')}
+Instrument: {trade_to_close.get('instrument', 'Unknown')}
+Expiry: {trade_to_close.get('expiry', 'Unknown')}
+
+{pnl_emoji} **Final P&L: ₹{current_pnl:.2f} ({pnl_status})**
+Status: ✅ Manually Closed
+Closed: {trade_to_close['closed_timestamp']}{broker_info}{live_info}
+
+Trade successfully removed from active monitoring."""
+        
+        send_telegram_message(message)
+        debug_log(f"📱 Telegram notification sent")
+        
+        # Note: Activity logging will be handled by JavaScript on the frontend
+        # when the views.py returns success message
+        
+        return {
+            'success': True,
+            'trade_id': trade_id_to_close,
+            'final_pnl': current_pnl,
+            'status': 'Manually Closed',
+            'message': f'Trade {trade_id_to_close} closed successfully with P&L ₹{current_pnl:.2f}',
+            'broker_accounts': broker_accounts,
+            'live_trading_enabled': live_trading_enabled,
+            'reward_type': trade_to_close.get('reward_type', 'Unknown'),
+            'instrument': trade_to_close.get('instrument', 'Unknown')
+        }
+        
+    except Exception as e:
+        error_msg = f"Error closing trade {trade_id_to_close}: {str(e)}"
+        debug_log(f"❌ {error_msg}")
+        return {
+            'success': False,
+            'error': error_msg,
+            'trade_id': trade_id_to_close
+        }
 
 def send_daily_chart_to_telegram(analysis_data):
     summary_path = os.path.join(settings.BASE_DIR, analysis_data['summary_file'])

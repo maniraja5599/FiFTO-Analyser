@@ -12,6 +12,9 @@ from django.utils import timezone
 from .market_data import get_market_data, get_market_status  # uses NSE data only
 from .historical_data import historical_fetcher
 
+# Import broker session manager
+from .broker_session_manager import broker_session_manager
+
 # Import enhanced market data with NSE support
 try:
     from .market_data_enhanced import get_enhanced_market_data, test_data_sources
@@ -354,6 +357,13 @@ def refresh_trades_data_api(request):
         trades = utils.load_trades()
         active_trades = [t for t in trades if t.get('status') == 'Running']
         
+        print(f"📊 Found {len(active_trades)} active trades:")
+        for i, trade in enumerate(active_trades):
+            trade_id = trade.get('id', 'No ID')
+            ce_hedge = trade.get('ce_hedge_strike')
+            pe_hedge = trade.get('pe_hedge_strike')
+            print(f"   {i+1}. {trade_id} - Hedge CE: {ce_hedge}, PE: {pe_hedge}")
+        
         if not active_trades:
             return JsonResponse({
                 'success': True,
@@ -374,10 +384,22 @@ def refresh_trades_data_api(request):
             if instrument in ['NIFTY', 'BANKNIFTY']:
                 ce_strike = trade.get('ce_strike')
                 pe_strike = trade.get('pe_strike')
+                ce_hedge_strike = trade.get('ce_hedge_strike')
+                pe_hedge_strike = trade.get('pe_hedge_strike')
+                
+                # Add main strikes
                 if ce_strike:
                     required_strikes[instrument].add(float(ce_strike))
                 if pe_strike:
                     required_strikes[instrument].add(float(pe_strike))
+                
+                # Add hedge strikes
+                if ce_hedge_strike:
+                    required_strikes[instrument].add(float(ce_hedge_strike))
+                    print(f"🛡️ Adding CE hedge strike: {ce_hedge_strike}")
+                if pe_hedge_strike:
+                    required_strikes[instrument].add(float(pe_hedge_strike))
+                    print(f"🛡️ Adding PE hedge strike: {pe_hedge_strike}")
         
         # Fetch optimized option chain data
         option_chains = {}
@@ -403,37 +425,169 @@ def refresh_trades_data_api(request):
             
             if chain_data:
                 current_ce, current_pe = 0.0, 0.0
+                current_ce_hedge, current_pe_hedge = 0.0, 0.0
+                print(f"🔍 Processing trade {trade.get('id')} for {instrument}")
+                print(f"🎯 Looking for CE: {trade.get('ce_strike')}, PE: {trade.get('pe_strike')}")
+                print(f"🛡️ Looking for Hedge - CE: {trade.get('ce_hedge_strike')}, PE: {trade.get('pe_hedge_strike')}")
                 
-                # Handle NSE data structure
+                # Handle multiple data structures (NSE API format)
+                option_data_source = None
+                
+                # Try NSE data structure first
                 if 'data' in chain_data and 'oc' in chain_data['data']:
-                    oc_data = chain_data['data']['oc']
-                    for strike_str, strike_data in oc_data.items():
+                    option_data_source = chain_data['data']['oc']
+                    print(f"📊 Using NSE 'data.oc' structure")
+                elif 'records' in chain_data and 'data' in chain_data['records']:
+                    # Alternative NSE structure
+                    option_data_source = {}
+                    for item in chain_data['records']['data']:
+                        strike = item.get('strikePrice')
+                        if strike:
+                            option_data_source[str(strike)] = {
+                                'ce': item.get('CE', item.get('call', {})),
+                                'pe': item.get('PE', item.get('put', {}))
+                            }
+                    print(f"📊 Using NSE 'records.data' structure, mapped {len(option_data_source)} strikes")
+                elif isinstance(chain_data, dict):
+                    # Direct strike mapping
+                    option_data_source = chain_data
+                    print(f"📊 Using direct mapping structure")
+                
+                if option_data_source:
+                    print(f"🔍 Available strikes in data: {list(option_data_source.keys())[:5]}...")
+                    
+                    for strike_str, strike_data in option_data_source.items():
                         try:
                             strike_price = float(strike_str)
                             
-                            # Match CE (Call) data
-                            if strike_price == trade.get('ce_strike') and 'ce' in strike_data:
-                                current_ce = strike_data['ce'].get('last_price', 0.0)
+                            # Debug: Show what data we have for the required strikes
+                            if (strike_price == trade.get('ce_strike') or strike_price == trade.get('pe_strike') or 
+                                strike_price == trade.get('ce_hedge_strike') or strike_price == trade.get('pe_hedge_strike')):
+                                print(f"🎯 Found required strike {strike_price}: {list(strike_data.keys())}")
+                                if 'ce' in strike_data:
+                                    print(f"   CE data keys: {list(strike_data['ce'].keys()) if strike_data['ce'] else 'None'}")
+                                if 'pe' in strike_data:
+                                    print(f"   PE data keys: {list(strike_data['pe'].keys()) if strike_data['pe'] else 'None'}")
+                            
+                            # Match CE (Call) data - Main position
+                            if strike_price == trade.get('ce_strike') and 'ce' in strike_data and strike_data['ce']:
+                                ce_data = strike_data['ce']
+                                price_value = ce_data.get('lastPrice', ce_data.get('last_price', ce_data.get('ltp', 0.0)))
+                                print(f"🔍 CE price extraction: raw={price_value}, type={type(price_value)}")
+                                print(f"🔍 CE available fields: {list(ce_data.keys())}")
+                                print(f"🔍 CE sample data: strikePrice={ce_data.get('strikePrice')}, totalTradedVolume={ce_data.get('totalTradedVolume')}, openInterest={ce_data.get('openInterest')}")
+                                print(f"🔍 CE alternates: bidprice={ce_data.get('bidprice')}, askPrice={ce_data.get('askPrice')}")
+                                
+                                # Try alternative price fields if lastPrice is 0
+                                if price_value == 0:
+                                    alt_price = ce_data.get('bidprice', ce_data.get('askPrice', 0))
+                                    if alt_price and alt_price > 0:
+                                        price_value = alt_price
+                                        print(f"🔧 Using alternative CE price: {alt_price}")
+                                
+                                current_ce = float(price_value) if price_value not in [None, ''] else 0.0
+                                if current_ce > 0:
+                                    print(f"✅ Found CE price: {current_ce} for strike {strike_price}")
                             
                             # Match PE (Put) data
-                            if strike_price == trade.get('pe_strike') and 'pe' in strike_data:
-                                current_pe = strike_data['pe'].get('last_price', 0.0)
+                            if strike_price == trade.get('pe_strike') and 'pe' in strike_data and strike_data['pe']:
+                                pe_data = strike_data['pe']
+                                price_value = pe_data.get('lastPrice', pe_data.get('last_price', pe_data.get('ltp', 0.0)))
+                                print(f"🔍 PE price extraction: raw={price_value}, type={type(price_value)}")
+                                print(f"🔍 PE available fields: {list(pe_data.keys())}")
+                                print(f"🔍 PE sample data: strikePrice={pe_data.get('strikePrice')}, totalTradedVolume={pe_data.get('totalTradedVolume')}, openInterest={pe_data.get('openInterest')}")
+                                print(f"🔍 PE alternates: bidprice={pe_data.get('bidprice')}, askPrice={pe_data.get('askPrice')}")
                                 
-                        except (ValueError, KeyError):
+                                # Try alternative price fields if lastPrice is 0
+                                if price_value == 0:
+                                    alt_price = pe_data.get('bidprice', pe_data.get('askPrice', 0))
+                                    if alt_price and alt_price > 0:
+                                        price_value = alt_price
+                                        print(f"🔧 Using alternative PE price: {alt_price}")
+                                
+                                current_pe = float(price_value) if price_value not in [None, ''] else 0.0
+                                if current_pe > 0:
+                                    print(f"✅ Found PE price: {current_pe} for strike {strike_price}")
+                            
+                            # Match CE Hedge data
+                            ce_hedge_strike = trade.get('ce_hedge_strike')
+                            if ce_hedge_strike and strike_price == ce_hedge_strike and 'ce' in strike_data and strike_data['ce']:
+                                ce_data = strike_data['ce']
+                                price_value = ce_data.get('lastPrice', ce_data.get('last_price', ce_data.get('ltp', 0.0)))
+                                print(f"🔍 CE Hedge price extraction: raw={price_value}, type={type(price_value)}")
+                                print(f"🔍 CE Hedge available fields: {list(ce_data.keys())}")
+                                
+                                # Try alternative price fields if lastPrice is 0
+                                if price_value == 0:
+                                    alt_price = ce_data.get('bidprice', ce_data.get('askPrice', 0))
+                                    if alt_price and alt_price > 0:
+                                        price_value = alt_price
+                                        print(f"🔧 Using alternative CE Hedge price: {alt_price}")
+                                
+                                current_ce_hedge = float(price_value) if price_value not in [None, ''] else 0.0
+                                if current_ce_hedge > 0:
+                                    print(f"✅ Found CE Hedge price: {current_ce_hedge} for strike {strike_price}")
+                            
+                            # Match PE Hedge data
+                            pe_hedge_strike = trade.get('pe_hedge_strike')
+                            if pe_hedge_strike and strike_price == pe_hedge_strike and 'pe' in strike_data and strike_data['pe']:
+                                pe_data = strike_data['pe']
+                                price_value = pe_data.get('lastPrice', pe_data.get('last_price', pe_data.get('ltp', 0.0)))
+                                print(f"🔍 PE Hedge price extraction: raw={price_value}, type={type(price_value)}")
+                                print(f"🔍 PE Hedge available fields: {list(pe_data.keys())}")
+                                
+                                # Try alternative price fields if lastPrice is 0
+                                if price_value == 0:
+                                    alt_price = pe_data.get('bidprice', pe_data.get('askPrice', 0))
+                                    if alt_price and alt_price > 0:
+                                        price_value = alt_price
+                                        print(f"🔧 Using alternative PE Hedge price: {alt_price}")
+                                
+                                current_pe_hedge = float(price_value) if price_value not in [None, ''] else 0.0
+                                if current_pe_hedge > 0:
+                                    print(f"✅ Found PE Hedge price: {current_pe_hedge} for strike {strike_price}")
+                                
+                        except (ValueError, KeyError) as e:
+                            print(f"⚠️ Error processing strike {strike_str}: {e}")
                             continue
                 
-                # Calculate P&L
-                if current_ce > 0 or current_pe > 0:
+                # Calculate P&L including hedge positions
+                if current_ce > 0 or current_pe > 0 or current_ce_hedge > 0 or current_pe_hedge > 0:
                     lot_size = utils.get_lot_size(trade['instrument'])
                     initial_premium = trade.get('initial_premium', 0)
+                    
+                    # Calculate total current premium including hedge positions
                     current_premium = current_ce + current_pe
-                    pnl = round((initial_premium - current_premium) * lot_size, 2)
+                    hedge_premium = current_ce_hedge + current_pe_hedge
+                    
+                    # For hedge positions, we need to consider if they were bought (positive cost) or sold (negative cost)
+                    # Assuming hedge positions are typically bought (protective positions)
+                    initial_hedge_premium = trade.get('hedge_premium', 0)  # Initial cost of hedge positions
+                    
+                    # Main position P&L (usually short positions - profit when premium decreases)
+                    main_pnl = (initial_premium - current_premium) * lot_size
+                    
+                    # Hedge position P&L (usually long positions - profit when premium increases)
+                    hedge_pnl = (hedge_premium - initial_hedge_premium) * lot_size if initial_hedge_premium > 0 else 0
+                    
+                    # Total P&L is main position profit minus hedge position cost/gain
+                    total_pnl_trade = round(main_pnl + hedge_pnl, 2)
+                    
+                    print(f"💰 P&L Calculation with Hedge:")
+                    print(f"   Main - Initial: {initial_premium}, Current: {current_premium}, PnL: {main_pnl}")
+                    print(f"   Hedge - Initial: {initial_hedge_premium}, Current: {hedge_premium}, PnL: {hedge_pnl}")
+                    print(f"   Total PnL: {total_pnl_trade}")
                     
                     # Update trade data
-                    trade['pnl'] = pnl
+                    trade['pnl'] = total_pnl_trade
                     trade['current_premium'] = current_premium
-                    total_pnl += pnl
+                    trade['current_hedge_premium'] = hedge_premium
+                    total_pnl += total_pnl_trade
                     trades_updated += 1
+                else:
+                    print(f"❌ No valid prices found for {instrument} strikes CE:{current_ce}, PE:{current_pe}, CE_Hedge:{current_ce_hedge}, PE_Hedge:{current_pe_hedge}")
+            else:
+                print(f"❌ No chain data available for {instrument}")
         
         # Save updated trades
         utils.save_trades(trades)
@@ -813,4 +967,156 @@ def place_basket_order_api(request):
         return JsonResponse({
             'success': False,
             'message': f'Failed to place basket order: {str(e)}'
+        }, status=500)
+
+
+# =============================================================================
+# BROKER SESSION MANAGEMENT APIs
+# =============================================================================
+
+@csrf_exempt
+@require_http_methods(["GET"])
+def broker_sessions_api(request):
+    """
+    API endpoint to get all broker session statuses
+    """
+    try:
+        sessions_data = broker_session_manager.get_all_broker_sessions()
+        
+        return JsonResponse({
+            'success': True,
+            'data': sessions_data,
+            'timestamp': timezone.now().isoformat()
+        })
+        
+    except Exception as e:
+        return JsonResponse({
+            'success': False,
+            'message': f'Error retrieving broker sessions: {str(e)}',
+            'error': str(e)
+        }, status=500)
+
+
+@csrf_exempt
+@require_http_methods(["GET"])
+def broker_sessions_summary_api(request):
+    """
+    API endpoint to get quick summary of broker sessions
+    """
+    try:
+        summary_data = broker_session_manager.get_session_summary()
+        
+        return JsonResponse({
+            'success': True,
+            'data': summary_data,
+            'timestamp': timezone.now().isoformat()
+        })
+        
+    except Exception as e:
+        return JsonResponse({
+            'success': False,
+            'message': f'Error retrieving session summary: {str(e)}',
+            'error': str(e)
+        }, status=500)
+
+
+@csrf_exempt
+@require_POST
+def clear_broker_session_api(request):
+    """
+    API endpoint to clear a specific broker session
+    """
+    try:
+        data = json.loads(request.body)
+        broker_type = data.get('broker_type', '').upper()
+        client_id = data.get('client_id', '')
+        
+        if not broker_type or not client_id:
+            return JsonResponse({
+                'success': False,
+                'message': 'broker_type and client_id are required'
+            }, status=400)
+        
+        result = broker_session_manager.clear_individual_session(broker_type, client_id)
+        
+        return JsonResponse({
+            'success': result['success'],
+            'message': result['message'],
+            'data': result,
+            'timestamp': timezone.now().isoformat()
+        })
+        
+    except json.JSONDecodeError:
+        return JsonResponse({
+            'success': False,
+            'message': 'Invalid JSON data'
+        }, status=400)
+    except Exception as e:
+        return JsonResponse({
+            'success': False,
+            'message': f'Error clearing broker session: {str(e)}',
+            'error': str(e)
+        }, status=500)
+
+
+@csrf_exempt
+@require_POST
+def clear_all_broker_sessions_api(request):
+    """
+    API endpoint to clear all broker sessions
+    """
+    try:
+        result = broker_session_manager.clear_all_sessions()
+        
+        return JsonResponse({
+            'success': result['success'],
+            'message': result['message'],
+            'data': result,
+            'timestamp': timezone.now().isoformat()
+        })
+        
+    except Exception as e:
+        return JsonResponse({
+            'success': False,
+            'message': f'Error clearing all broker sessions: {str(e)}',
+            'error': str(e)
+        }, status=500)
+
+
+@csrf_exempt
+@require_POST
+def refresh_broker_session_api(request):
+    """
+    API endpoint to refresh/validate a specific broker session
+    """
+    try:
+        data = json.loads(request.body)
+        broker_type = data.get('broker_type', '').upper()
+        client_id = data.get('client_id', '')
+        
+        if not broker_type or not client_id:
+            return JsonResponse({
+                'success': False,
+                'message': 'broker_type and client_id are required'
+            }, status=400)
+        
+        result = broker_session_manager.refresh_session(broker_type, client_id)
+        
+        return JsonResponse({
+            'success': result['success'],
+            'message': result['message'],
+            'data': result,
+            'timestamp': timezone.now().isoformat()
+        })
+        
+    except json.JSONDecodeError:
+        return JsonResponse({
+            'success': False,
+            'message': 'Invalid JSON data'
+        }, status=400)
+    except Exception as e:
+        return JsonResponse({
+            'success': False,
+            'message': f'Error refreshing broker session: {str(e)}',
+            'error': str(e)
         }, status=500)

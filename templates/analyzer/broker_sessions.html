@@ -1,0 +1,630 @@
+{% extends 'analyzer/layout.html' %}
+{% load static %}
+
+{% block title %}Broker Session Manager - FiFTO Analytics{% endblock %}
+
+{% block content %}
+<div class="container-fluid mt-4">
+    <!-- Page Header -->
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="d-flex justify-content-between align-items-center">
+                <div>
+                    <h2><i class="bi bi-shield-check"></i> Broker Session Manager</h2>
+                    <p class="text-muted mb-0">Manage authentication sessions for all broker accounts</p>
+                </div>
+                <div>
+                    <button class="btn btn-outline-primary" onclick="refreshAllSessions()" id="refresh-all-btn">
+                        <i class="bi bi-arrow-clockwise"></i> Refresh All
+                    </button>
+                    <button class="btn btn-outline-danger" onclick="clearAllSessions()" id="clear-all-btn">
+                        <i class="bi bi-power"></i> Clear All Sessions
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Overall Status Card -->
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="card border-0 shadow-sm" id="overall-status-card">
+                <div class="card-body">
+                    <div class="row align-items-center">
+                        <div class="col-md-8">
+                            <div class="d-flex align-items-center">
+                                <div class="me-3">
+                                    <div class="status-icon" id="overall-status-icon">
+                                        <i class="bi bi-hourglass-split text-muted"></i>
+                                    </div>
+                                </div>
+                                <div>
+                                    <h5 class="mb-1" id="overall-status-text">Loading broker session status...</h5>
+                                    <p class="text-muted mb-0" id="overall-status-detail">Checking authentication status for all configured broker accounts</p>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="row text-center">
+                                <div class="col-4">
+                                    <div class="stat-number text-success" id="authenticated-count">-</div>
+                                    <div class="stat-label">Authenticated</div>
+                                </div>
+                                <div class="col-4">
+                                    <div class="stat-number text-warning" id="expired-count">-</div>
+                                    <div class="stat-label">Expired</div>
+                                </div>
+                                <div class="col-4">
+                                    <div class="stat-number text-danger" id="error-count">-</div>
+                                    <div class="stat-label">Errors</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Individual Account Sessions -->
+    <div class="row">
+        <div class="col-12">
+            <div class="card border-0 shadow-sm">
+                <div class="card-header bg-white">
+                    <h5 class="mb-0"><i class="bi bi-list-ul"></i> Individual Account Sessions</h5>
+                </div>
+                <div class="card-body p-0">
+                    <div id="accounts-container">
+                        <!-- Dynamic content will be loaded here -->
+                        <div class="text-center p-4">
+                            <div class="spinner-border text-primary" role="status">
+                                <span class="visually-hidden">Loading...</span>
+                            </div>
+                            <p class="mt-3 text-muted">Loading broker session information...</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Last Updated Info -->
+    <div class="row mt-3">
+        <div class="col-12">
+            <div class="text-center text-muted">
+                <small>
+                    <i class="bi bi-clock"></i> Last updated: <span id="last-updated">-</span>
+                    • Auto-refresh every 30 seconds
+                </small>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Session Action Modal -->
+<div class="modal fade" id="sessionActionModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="modalTitle">Confirm Action</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body" id="modalBody">
+                <!-- Dynamic content -->
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-primary" id="modalConfirmBtn">Confirm</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Custom Styles -->
+<style>
+.status-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+}
+
+.status-icon.authenticated {
+    background-color: #d1f2eb;
+    color: #0f6148;
+}
+
+.status-icon.partial {
+    background-color: #fff3cd;
+    color: #856404;
+}
+
+.status-icon.disconnected {
+    background-color: #f8d7da;
+    color: #721c24;
+}
+
+.status-icon.error {
+    background-color: #f8d7da;
+    color: #721c24;
+}
+
+.stat-number {
+    font-size: 1.5rem;
+    font-weight: bold;
+}
+
+.stat-label {
+    font-size: 0.8rem;
+    color: #6c757d;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.account-card {
+    border-left: 4px solid #dee2e6;
+    transition: all 0.3s ease;
+}
+
+.account-card.authenticated {
+    border-left-color: #198754;
+}
+
+.account-card.expired {
+    border-left-color: #ffc107;
+}
+
+.account-card.error {
+    border-left-color: #dc3545;
+}
+
+.account-card.disabled {
+    border-left-color: #6c757d;
+    opacity: 0.7;
+}
+
+.session-badge {
+    font-size: 0.75rem;
+    padding: 0.25rem 0.5rem;
+}
+
+.time-remaining {
+    font-family: monospace;
+    font-size: 0.9rem;
+}
+
+.time-remaining.warning {
+    color: #fd7e14;
+    font-weight: bold;
+}
+
+.time-remaining.danger {
+    color: #dc3545;
+    font-weight: bold;
+    animation: pulse 2s infinite;
+}
+
+@keyframes pulse {
+    0% { opacity: 1; }
+    50% { opacity: 0.5; }
+    100% { opacity: 1; }
+}
+
+.btn-action {
+    font-size: 0.8rem;
+    padding: 0.25rem 0.5rem;
+}
+
+.loading-overlay {
+    position: relative;
+}
+
+.loading-overlay::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(255, 255, 255, 0.8);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 10;
+}
+
+.loading-overlay::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 20px;
+    height: 20px;
+    border: 2px solid #f3f3f3;
+    border-top: 2px solid #007bff;
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+    z-index: 11;
+}
+
+@keyframes spin {
+    0% { transform: translate(-50%, -50%) rotate(0deg); }
+    100% { transform: translate(-50%, -50%) rotate(360deg); }
+}
+</style>
+
+<!-- JavaScript -->
+<script>
+class BrokerSessionManager {
+    constructor() {
+        this.refreshInterval = null;
+        this.lastUpdateTime = null;
+        this.init();
+    }
+
+    init() {
+        this.loadSessions();
+        this.startAutoRefresh();
+    }
+
+    async loadSessions() {
+        try {
+            const response = await fetch('/api/broker-sessions/');
+            const result = await response.json();
+
+            if (result.success) {
+                this.updateOverallStatus(result.data);
+                this.updateAccountsList(result.data.individual_accounts);
+                this.lastUpdateTime = new Date(result.timestamp);
+                this.updateLastUpdatedTime();
+            } else {
+                this.showError('Failed to load broker sessions: ' + result.message);
+            }
+        } catch (error) {
+            console.error('Error loading sessions:', error);
+            this.showError('Error loading broker sessions');
+        }
+    }
+
+    updateOverallStatus(data) {
+        const statusIcon = document.getElementById('overall-status-icon');
+        const statusText = document.getElementById('overall-status-text');
+        const statusDetail = document.getElementById('overall-status-detail');
+        const overallCard = document.getElementById('overall-status-card');
+
+        // Update counts
+        document.getElementById('authenticated-count').textContent = data.summary.authenticated;
+        document.getElementById('expired-count').textContent = data.summary.expired;
+        document.getElementById('error-count').textContent = data.summary.error;
+
+        // Update status
+        const status = data.overall_status;
+        let iconClass = '';
+        let cardClass = '';
+        let statusMessage = '';
+        let detailMessage = '';
+
+        switch (status) {
+            case 'authenticated':
+                iconClass = 'bi-shield-check text-success';
+                cardClass = 'border-success';
+                statusMessage = 'All Accounts Authenticated';
+                detailMessage = `All ${data.summary.total_accounts} broker accounts are successfully authenticated`;
+                break;
+            case 'partial':
+                iconClass = 'bi-shield-exclamation text-warning';
+                cardClass = 'border-warning';
+                statusMessage = 'Partial Authentication';
+                detailMessage = `${data.summary.authenticated} of ${data.summary.total_accounts} accounts authenticated`;
+                break;
+            case 'disconnected':
+                iconClass = 'bi-shield-x text-danger';
+                cardClass = 'border-danger';
+                statusMessage = 'No Accounts Authenticated';
+                detailMessage = `None of the ${data.summary.total_accounts} accounts are authenticated`;
+                break;
+            case 'no_accounts':
+                iconClass = 'bi-info-circle text-info';
+                cardClass = 'border-info';
+                statusMessage = 'No Broker Accounts';
+                detailMessage = 'No broker accounts are configured in the system';
+                break;
+            default:
+                iconClass = 'bi-exclamation-triangle text-danger';
+                cardClass = 'border-danger';
+                statusMessage = 'Error';
+                detailMessage = 'Error checking broker session status';
+        }
+
+        statusIcon.className = iconClass;
+        statusText.textContent = statusMessage;
+        statusDetail.textContent = detailMessage;
+
+        // Update card border
+        overallCard.className = `card border-0 shadow-sm ${cardClass}`;
+    }
+
+    updateAccountsList(accounts) {
+        const container = document.getElementById('accounts-container');
+
+        if (!accounts || accounts.length === 0) {
+            container.innerHTML = `
+                <div class="text-center p-4">
+                    <i class="bi bi-info-circle text-muted" style="font-size: 3rem;"></i>
+                    <h5 class="mt-3 text-muted">No Broker Accounts</h5>
+                    <p class="text-muted">No broker accounts are configured. Add broker accounts in the settings to get started.</p>
+                </div>
+            `;
+            return;
+        }
+
+        const accountsHtml = accounts.map(account => this.generateAccountCard(account)).join('');
+        container.innerHTML = accountsHtml;
+    }
+
+    generateAccountCard(account) {
+        const statusClass = account.status;
+        const statusBadgeClass = this.getStatusBadgeClass(account.status);
+        const timeRemaining = this.formatTimeRemaining(account);
+
+        return `
+            <div class="p-3 border-bottom account-card ${statusClass}" data-broker="${account.broker}" data-client="${account.client_id}">
+                <div class="row align-items-center">
+                    <div class="col-md-8">
+                        <div class="d-flex align-items-center">
+                            <div class="me-3">
+                                <i class="bi ${this.getBrokerIcon(account.broker)} text-primary" style="font-size: 1.5rem;"></i>
+                            </div>
+                            <div>
+                                <h6 class="mb-1">${account.account_name}</h6>
+                                <div class="d-flex align-items-center gap-2">
+                                    <span class="badge ${statusBadgeClass} session-badge">${this.getStatusText(account.status)}</span>
+                                    <small class="text-muted">${account.broker} • ${account.client_id}</small>
+                                    ${!account.enabled ? '<span class="badge bg-secondary session-badge">Disabled</span>' : ''}
+                                </div>
+                                ${timeRemaining ? `<div class="mt-1">${timeRemaining}</div>` : ''}
+                                ${account.error_message ? `<div class="mt-1 text-danger small"><i class="bi bi-exclamation-triangle"></i> ${account.error_message}</div>` : ''}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-4 text-end">
+                        <div class="btn-group btn-group-sm">
+                            <button class="btn btn-outline-primary btn-action" onclick="refreshSession('${account.broker}', '${account.client_id}')">
+                                <i class="bi bi-arrow-clockwise"></i> Refresh
+                            </button>
+                            ${account.status !== 'disabled' ? `
+                                <button class="btn btn-outline-danger btn-action" onclick="clearSession('${account.broker}', '${account.client_id}', '${account.account_name}')">
+                                    <i class="bi bi-power"></i> Clear
+                                </button>
+                            ` : ''}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    getBrokerIcon(broker) {
+        const icons = {
+            'FLATTRADE': 'bi-graph-up-arrow',
+            'DHAN': 'bi-bar-chart-line',
+            'ZERODHA': 'bi-lightning',
+            'UPSTOX': 'bi-trending-up'
+        };
+        return icons[broker] || 'bi-building';
+    }
+
+    getStatusBadgeClass(status) {
+        const classes = {
+            'authenticated': 'bg-success',
+            'expired': 'bg-warning',
+            'error': 'bg-danger',
+            'disabled': 'bg-secondary',
+            'invalid_token': 'bg-danger',
+            'unknown': 'bg-light text-dark'
+        };
+        return classes[status] || 'bg-light text-dark';
+    }
+
+    getStatusText(status) {
+        const texts = {
+            'authenticated': 'Active',
+            'expired': 'Expired',
+            'error': 'Error',
+            'disabled': 'Disabled',
+            'invalid_token': 'Invalid',
+            'unknown': 'Unknown'
+        };
+        return texts[status] || 'Unknown';
+    }
+
+    formatTimeRemaining(account) {
+        if (!account.time_to_expiry || account.time_to_expiry.total_seconds <= 0) {
+            return null;
+        }
+
+        const timeData = account.time_to_expiry;
+        let className = 'time-remaining';
+        
+        if (timeData.total_seconds < 1800) { // < 30 minutes
+            className += ' danger';
+        } else if (timeData.total_seconds < 3600) { // < 1 hour
+            className += ' warning';
+        }
+
+        return `<small class="${className}"><i class="bi bi-clock"></i> Expires in: ${timeData.human_readable}</small>`;
+    }
+
+    startAutoRefresh() {
+        this.refreshInterval = setInterval(() => {
+            this.loadSessions();
+        }, 30000); // Refresh every 30 seconds
+    }
+
+    stopAutoRefresh() {
+        if (this.refreshInterval) {
+            clearInterval(this.refreshInterval);
+            this.refreshInterval = null;
+        }
+    }
+
+    updateLastUpdatedTime() {
+        if (this.lastUpdateTime) {
+            document.getElementById('last-updated').textContent = this.lastUpdateTime.toLocaleTimeString();
+        }
+    }
+
+    showError(message) {
+        window.smartNotifications.show('error', 'Session Manager Error', message);
+    }
+
+    showSuccess(message) {
+        window.smartNotifications.show('success', 'Session Manager', message);
+    }
+}
+
+// Global functions for template actions
+async function refreshSession(broker, clientId) {
+    try {
+        const response = await fetch('/api/refresh-broker-session/', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value
+            },
+            body: JSON.stringify({
+                broker_type: broker,
+                client_id: clientId
+            })
+        });
+
+        const result = await response.json();
+        
+        if (result.success) {
+            sessionManager.showSuccess(result.message);
+            sessionManager.loadSessions(); // Refresh the display
+        } else {
+            sessionManager.showError(result.message);
+        }
+    } catch (error) {
+        console.error('Error refreshing session:', error);
+        sessionManager.showError('Error refreshing session');
+    }
+}
+
+function clearSession(broker, clientId, accountName) {
+    const modal = new bootstrap.Modal(document.getElementById('sessionActionModal'));
+    
+    document.getElementById('modalTitle').textContent = 'Clear Broker Session';
+    document.getElementById('modalBody').innerHTML = `
+        <p>Are you sure you want to clear the session for:</p>
+        <div class="alert alert-warning">
+            <strong>${accountName}</strong><br>
+            <small class="text-muted">${broker} • ${clientId}</small>
+        </div>
+        <p class="text-danger small"><i class="bi bi-exclamation-triangle"></i> This will log out the account and require re-authentication.</p>
+    `;
+    
+    document.getElementById('modalConfirmBtn').onclick = async () => {
+        modal.hide();
+        await performClearSession(broker, clientId);
+    };
+    
+    modal.show();
+}
+
+async function performClearSession(broker, clientId) {
+    try {
+        const response = await fetch('/api/clear-broker-session/', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value
+            },
+            body: JSON.stringify({
+                broker_type: broker,
+                client_id: clientId
+            })
+        });
+
+        const result = await response.json();
+        
+        if (result.success) {
+            sessionManager.showSuccess(result.message);
+            sessionManager.loadSessions(); // Refresh the display
+        } else {
+            sessionManager.showError(result.message);
+        }
+    } catch (error) {
+        console.error('Error clearing session:', error);
+        sessionManager.showError('Error clearing session');
+    }
+}
+
+function clearAllSessions() {
+    const modal = new bootstrap.Modal(document.getElementById('sessionActionModal'));
+    
+    document.getElementById('modalTitle').textContent = 'Clear All Broker Sessions';
+    document.getElementById('modalBody').innerHTML = `
+        <p>Are you sure you want to clear <strong>ALL</strong> broker sessions?</p>
+        <div class="alert alert-danger">
+            <i class="bi bi-exclamation-triangle"></i> This will log out all configured broker accounts and require re-authentication for each account.
+        </div>
+        <p><strong>This action cannot be undone.</strong></p>
+    `;
+    
+    document.getElementById('modalConfirmBtn').onclick = async () => {
+        modal.hide();
+        await performClearAllSessions();
+    };
+    
+    modal.show();
+}
+
+async function performClearAllSessions() {
+    try {
+        const response = await fetch('/api/clear-all-broker-sessions/', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value
+            }
+        });
+
+        const result = await response.json();
+        
+        if (result.success) {
+            sessionManager.showSuccess(result.message);
+            sessionManager.loadSessions(); // Refresh the display
+        } else {
+            sessionManager.showError(result.message);
+        }
+    } catch (error) {
+        console.error('Error clearing all sessions:', error);
+        sessionManager.showError('Error clearing all sessions');
+    }
+}
+
+function refreshAllSessions() {
+    sessionManager.loadSessions();
+    sessionManager.showSuccess('Refreshing all broker sessions...');
+}
+
+// Initialize when page loads
+let sessionManager;
+document.addEventListener('DOMContentLoaded', function() {
+    sessionManager = new BrokerSessionManager();
+});
+
+// Cleanup on page unload
+window.addEventListener('beforeunload', function() {
+    if (sessionManager) {
+        sessionManager.stopAutoRefresh();
+    }
+});
+</script>
+{% endblock %}
